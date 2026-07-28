@@ -57,7 +57,8 @@ Lib/UnionFind (well-founded find/compress).
 
 **WAVE 5 IN FLIGHT** (agents launched 2026-07-29; 3/5 landed):
 1. Common/Linking.lean — common/Linking.v (936 l), deps all green. UNBLOCKS
-   Globalenvs. **STILL RUNNING.**
+   Globalenvs. First agent died on API output-token limit (~03:15, nothing
+   written); RELAUNCHED with incremental-write instructions.
 2. LCC/Lib/BoolEqual.lean + LCC/Lib/Decidableplus.lean — DONE, green,
    committed `af7063d` (docs/progress/BoolEqualDecidableplus.md).
 3. Backend/Registers.lean — DONE, green, committed `2c6561c`
