@@ -6,18 +6,20 @@
   Source of truth: /home/degen2/lcc/lib/Floats.v (+ /home/degen2/lcc/x86_64/Archi.v
   for the NaN policy constants), on top of the Flocq kernel in LCC/Flocq/.
 
-  NOT in scope this round (see docs/flocq-strategy.md, Stage 1):
-  arithmetic and conversions — `add`/`sub`/`mul`/`div`/`fma`/`sqrt` (Flocq
-  `Bplus`/`Bminus`/`Bmult`/`Bdiv`/`Bfma`/`Bsqrt`), `of_single`/`to_single`
-  (`Bconv` + `expand_nan`/`reduce_nan_payload`), int↔float conversions
-  (`BofZ`/`ZofB`/`Bparse` from lib/IEEE754_extra.v), and the `quiet_nan_64/32`
-  payload-normalization machinery (`P_mod_two_p`, `normalized_nan`). They land
-  together with the Calc-layer algorithms and the quarantined axiom/theorem
-  file described in the strategy doc.
+  In scope now that LCC/Flocq/Round.lean provides the computable kernel ops:
+  `add`/`sub`/`mul`/`div`/`fma`/`sqrt` (Flocq `Bplus`/…/`Bsqrt` at `mode_NE`
+  with the x86 NaN policy), `of_single`/`to_single` (`Bconv` +
+  `expand_nan`/`reduce_nan_payload`), int↔float conversions (`BofZ`/
+  `ZofB_range` from lib/IEEE754_extra.v), and the `quiet_nan_64/32` payload
+  normalization (`P_mod_two_p`).  Definitions only — the `*_correct` theorem
+  layer is Stage 2 (docs/flocq-strategy.md §3); validation is `#guard`-based in
+  LCC/Flocq/Tests.lean.  Still TODO: `from_parsed` (`Bparse`), `from_words`
+  (needs `Int64.ofwords`), `exact_inverse` (`Bexact_inverse`).
 -/
 
 import LCC.Flocq.Binary
 import LCC.Flocq.Bits
+import LCC.Flocq.Round
 import LCC.Lib.Integers
 
 namespace LCC
@@ -40,6 +42,31 @@ def default_nan_64 : Bool × Pos := (true, Pos.iterXO 51 .xH)
 /-- x86_64 Archi.v `default_nan_32 := (true, iter_nat 22 _ xO xH)`. -/
 def default_nan_32 : Bool × Pos := (true, Pos.iterXO 22 .xH)
 
+/-- x86_64 Archi.v `choose_nan_64`: "always choose the first NaN argument, if any". -/
+def choose_nan_64 (l : List (Bool × Pos)) : Bool × Pos :=
+  match l with
+  | [] => default_nan_64
+  | n :: _ => n
+
+/-- x86_64 Archi.v `choose_nan_32`. -/
+def choose_nan_32 (l : List (Bool × Pos)) : Bool × Pos :=
+  match l with
+  | [] => default_nan_32
+  | n :: _ => n
+
+/-- x86_64 Archi.v `fma_order`: the order in which `fma` examines its arguments
+    when selecting a NaN payload (identity on x86). -/
+def fma_order {A : Type} (x y z : A) : A × A × A := (x, y, z)
+
+/-- x86_64 Archi.v `fma_invalid_mul_is_nan`. -/
+def fma_invalid_mul_is_nan : Bool := false
+
+/-- x86_64 Archi.v `float_of_single_preserves_sNaN`. -/
+def float_of_single_preserves_sNaN : Bool := false
+
+/-- x86_64 Archi.v `float_conversion_default_nan`. -/
+def float_conversion_default_nan : Bool := false
+
 end Archi
 
 /-! ## The CompCert float types -/
@@ -50,6 +77,44 @@ abbrev Float := Flocq.Binary64
 /-- CompCert `float32` (lib/Floats.v): IEEE-754 single-precision, `binary32`.
     Named `Float32'` because Lean core already has a `Float32` type. -/
 abbrev Float32' := Flocq.Binary32
+
+/-! ## NaN payload normalization — Floats.v `quiet_nan_64`/`quiet_nan_32`
+    (on top of CompCert lib/Zbits.v `P_mod_two_p`). -/
+
+/-- CompCert Zbits.v `P_mod_two_p`: `p mod 2^n`, as an integer
+    (Coq's `Z.double`/`Z.succ_double` written arithmetically). -/
+def P_mod_two_p : Pos → Nat → Int
+  | _, 0 => 0
+  | .xH, _ + 1 => 1
+  | .xO q, n + 1 => 2 * P_mod_two_p q n
+  | .xI q, n + 1 => 2 * P_mod_two_p q n + 1
+
+/-- Floats.v `quiet_nan_64_payload`: set the quiet bit (bit 51) and truncate to
+    52 bits.  Coq's `Z.to_pos` is `Pos.ofNat2 ∘ Int.toNat` here (the argument
+    has its bit 51 set, hence is positive). -/
+def quiet_nan_64_payload (p : Pos) : Pos :=
+  Pos.ofNat2 (P_mod_two_p (Pos.lor p (Pos.iterXO 51 .xH)) 52).toNat
+
+/-- Floats.v `quiet_nan_64`.  Deviation: Coq discharges the `nan_pl`
+    obligation once and for all with `normalized_nan` (Stage-2 material); we
+    re-check the decidable `nan_pl` at runtime, with an unreachable fallback to
+    the architecture default NaN. -/
+def quiet_nan_64 (sp : Bool × Pos) : { x : Float // x.is_nan = true } :=
+  if h : Flocq.nan_pl 53 (quiet_nan_64_payload sp.2) = true then
+    ⟨.B754_nan sp.1 (quiet_nan_64_payload sp.2) h, rfl⟩
+  else
+    ⟨.B754_nan true (Pos.iterXO 51 .xH) (by decide), rfl⟩  -- unreachable
+
+/-- Floats.v `quiet_nan_32_payload` (quiet bit 22, truncation to 23 bits). -/
+def quiet_nan_32_payload (p : Pos) : Pos :=
+  Pos.ofNat2 (P_mod_two_p (Pos.lor p (Pos.iterXO 22 .xH)) 23).toNat
+
+/-- Floats.v `quiet_nan_32` (cf. `quiet_nan_64` above). -/
+def quiet_nan_32 (sp : Bool × Pos) : { x : Float32' // x.is_nan = true } :=
+  if h : Flocq.nan_pl 24 (quiet_nan_32_payload sp.2) = true then
+    ⟨.B754_nan sp.1 (quiet_nan_32_payload sp.2) h, rfl⟩
+  else
+    ⟨.B754_nan true (Pos.iterXO 22 .xH) (by decide), rfl⟩  -- unreachable
 
 /-! ## Boolean-valued comparisons — Floats.v `cmp_of_comparison` and its lemmas
     (defined outside the `Float`/`Float32` modules in Coq too). -/
@@ -210,11 +275,125 @@ theorem cmp_lt_gt_false (f1 f2 : Float)
     (h1 : cmp .Clt f1 f2 = true) (h2 : cmp .Cgt f1 f2 = true) : False :=
   cmpOfComparison_lt_gt_false _ h1 h2
 
--- TODO(flocq-strategy, Stage 2+): Float.add/sub/mul/div/fma/sqrt (need Flocq
--- Bplus/Bminus/Bmult/Bdiv/Bfma/Bsqrt + Archi.choose_nan_64 binop_nan),
--- of_single/to_single (Bconv + expand_nan/reduce_nan_payload),
--- of_int/of_intu/of_long/of_longu/to_int/... (IEEE754_extra BofZ/ZofB),
--- from_parsed (Bparse), from_words, exact_inverse — see docs/flocq-strategy.md §1.
+/-! ### Arithmetic NaN policy — Floats.v `cons_pl`, `unop_nan`, `binop_nan`,
+    `fma_nan_1`, `fma_nan` (instantiated with x86_64 `Archi.choose_nan_64`). -/
+
+/-- Floats.v `Float.cons_pl`: prepend a float's NaN payload, if it is a NaN. -/
+def cons_pl (x : Float) (l : List (Bool × Pos)) : List (Bool × Pos) :=
+  match x with
+  | .B754_nan s p _ => (s, p) :: l
+  | _ => l
+
+/-- Floats.v `Float.unop_nan`. -/
+def unop_nan (x : Float) : { x : Float // x.is_nan = true } :=
+  quiet_nan_64 (Archi.choose_nan_64 (cons_pl x []))
+
+/-- Floats.v `Float.binop_nan`. -/
+def binop_nan (x y : Float) : { x : Float // x.is_nan = true } :=
+  quiet_nan_64 (Archi.choose_nan_64 (cons_pl x (cons_pl y [])))
+
+/-- Floats.v `Float.fma_nan_1`: NaN payload selection for `fma`, examining the
+    arguments in the architecture's order. -/
+def fma_nan_1 (x y z : Float) : { x : Float // x.is_nan = true } :=
+  let (a, b, c) := Archi.fma_order x y z
+  quiet_nan_64 (Archi.choose_nan_64 (cons_pl a (cons_pl b (cons_pl c []))))
+
+/-- Floats.v `Float.fma_nan`: as `fma_nan_1`, except that `fma 0 inf nan` may
+    prefer the default NaN of the invalid multiplication (not on x86). -/
+def fma_nan (x y z : Float) : { x : Float // x.is_nan = true } :=
+  match x, y with
+  | .B754_infinity _, .B754_zero _ | .B754_zero _, .B754_infinity _ =>
+    if Archi.fma_invalid_mul_is_nan then
+      quiet_nan_64 (Archi.choose_nan_64 (Archi.default_nan_64 :: cons_pl z []))
+    else fma_nan_1 x y z
+  | _, _ => fma_nan_1 x y z
+
+/-! ### Arithmetic operations — Floats.v (all at `mode_NE`) -/
+
+/-- Floats.v `Float.sqrt := Bsqrt 53 1024 unop_nan mode_NE`. -/
+def sqrt : Float → Float := Bsqrt unop_nan .mode_NE
+
+/-- Floats.v `Float.add := Bplus 53 1024 binop_nan mode_NE`. -/
+def add : Float → Float → Float := Bplus binop_nan .mode_NE
+
+/-- Floats.v `Float.sub := Bminus 53 1024 binop_nan mode_NE`. -/
+def sub : Float → Float → Float := Bminus binop_nan .mode_NE
+
+/-- Floats.v `Float.mul := Bmult 53 1024 binop_nan mode_NE`. -/
+def mul : Float → Float → Float := Bmult binop_nan .mode_NE
+
+/-- Floats.v `Float.div := Bdiv 53 1024 binop_nan mode_NE`. -/
+def div : Float → Float → Float := Bdiv binop_nan .mode_NE
+
+/-- Floats.v `Float.fma := Bfma 53 1024 fma_nan mode_NE` (`x * y + z`,
+    single rounding). -/
+def fma : Float → Float → Float → Float := Bfma fma_nan .mode_NE
+
+/-! ### Conversions to/from integers — Floats.v via IEEE754_extra `BofZ`/`ZofB_range` -/
+
+/-- Floats.v `Float.to_int := option_map Int.repr (ZofB_range f min_signed max_signed)`. -/
+def to_int (f : Float) : Option Int32 :=
+  (ZofB_range f I32.min_signed I32.max_signed).map I32.repr
+
+/-- Floats.v `Float.to_intu`. -/
+def to_intu (f : Float) : Option Int32 :=
+  (ZofB_range f 0 I32.max_unsigned).map I32.repr
+
+/-- Floats.v `Float.to_long`. -/
+def to_long (f : Float) : Option Int64 :=
+  (ZofB_range f I64.min_signed I64.max_signed).map I64.repr
+
+/-- Floats.v `Float.to_longu`. -/
+def to_longu (f : Float) : Option Int64 :=
+  (ZofB_range f 0 I64.max_unsigned).map I64.repr
+
+/-- Floats.v `Float.of_int := BofZ 53 1024 (Int.signed n)` (exact: 32-bit ints
+    are representable in binary64). -/
+def of_int (n : Int32) : Float := BofZ (I32.signed n)
+
+/-- Floats.v `Float.of_intu`. -/
+def of_intu (n : Int32) : Float := BofZ (I32.unsigned n)
+
+/-- Floats.v `Float.of_long`. -/
+def of_long (n : Int64) : Float := BofZ (I64.signed n)
+
+/-- Floats.v `Float.of_longu`. -/
+def of_longu (n : Int64) : Float := BofZ (I64.unsigned n)
+
+/-! ### NaN payload policy for single ↔ double conversion — Floats.v
+    `expand_nan_payload`/`expand_nan`/`of_single_nan` (the `to_single` direction
+    is below, after the `Float32'` module, since it needs `Float32'.default_nan`). -/
+
+/-- Floats.v `Float.expand_nan_payload := Pos.shiftl_nat p 29`. -/
+def expand_nan_payload (p : Pos) : Pos := Pos.shiftl_nat p 29
+
+/-- Floats.v `Float.expand_nan`.  Deviation: Coq's `expand_nan_proof`
+    (`nan_pl 24 p → nan_pl 53 (expand_nan_payload p)`) is Stage-2; we re-check
+    `nan_pl` at runtime with an unreachable `default_nan` fallback. -/
+def expand_nan (s : Bool) (p : Pos) : { x : Float // x.is_nan = true } :=
+  if h : Flocq.nan_pl 53 (expand_nan_payload p) = true then
+    ⟨.B754_nan s (expand_nan_payload p) h, rfl⟩
+  else default_nan  -- unreachable
+
+/-- Floats.v `Float.of_single_nan`. -/
+def of_single_nan (f : Float32') : { x : Float // x.is_nan = true } :=
+  match f with
+  | .B754_nan s p _ =>
+    if Archi.float_conversion_default_nan then default_nan
+    else if Archi.float_of_single_preserves_sNaN then expand_nan s p
+    else quiet_nan_64 (s, expand_nan_payload p)
+  | _ => default_nan
+
+/-- Floats.v `Float.of_single := Bconv 24 128 53 1024 of_single_nan mode_NE`. -/
+def of_single : Float32' → Float := Bconv of_single_nan .mode_NE
+
+/-- Floats.v `Float.reduce_nan_payload`.  (The inner `quiet_nan_64_payload`
+    guarantees bit 51 is set, so the 29-bit right shift stays positive.) -/
+def reduce_nan_payload (p : Pos) : Pos :=
+  Pos.shiftr_nat (quiet_nan_64_payload p) 29
+
+-- TODO(flocq-strategy, Stage 2+): from_parsed (Bparse), from_words (needs
+-- Int64.ofwords), exact_inverse (Bexact_inverse) — see docs/flocq-strategy.md §1.
 
 end Float
 
@@ -301,8 +480,125 @@ theorem cmp_lt_gt_false (f1 f2 : Float32')
     (h1 : cmp .Clt f1 f2 = true) (h2 : cmp .Cgt f1 f2 = true) : False :=
   cmpOfComparison_lt_gt_false _ h1 h2
 
--- TODO(flocq-strategy, Stage 2+): Float32.add/sub/mul/div/fma/sqrt,
--- of_double/to_double, of_int/..., exact_inverse — see docs/flocq-strategy.md §1.
+/-! ### Arithmetic NaN policy — Floats.v `Float32.cons_pl` … `fma_nan`
+    (instantiated with x86_64 `Archi.choose_nan_32`). -/
+
+/-- Floats.v `Float32.cons_pl`. -/
+def cons_pl (x : Float32') (l : List (Bool × Pos)) : List (Bool × Pos) :=
+  match x with
+  | .B754_nan s p _ => (s, p) :: l
+  | _ => l
+
+/-- Floats.v `Float32.unop_nan`. -/
+def unop_nan (x : Float32') : { x : Float32' // x.is_nan = true } :=
+  quiet_nan_32 (Archi.choose_nan_32 (cons_pl x []))
+
+/-- Floats.v `Float32.binop_nan`. -/
+def binop_nan (x y : Float32') : { x : Float32' // x.is_nan = true } :=
+  quiet_nan_32 (Archi.choose_nan_32 (cons_pl x (cons_pl y [])))
+
+/-- Floats.v `Float32.fma_nan_1`. -/
+def fma_nan_1 (x y z : Float32') : { x : Float32' // x.is_nan = true } :=
+  let (a, b, c) := Archi.fma_order x y z
+  quiet_nan_32 (Archi.choose_nan_32 (cons_pl a (cons_pl b (cons_pl c []))))
+
+/-- Floats.v `Float32.fma_nan`. -/
+def fma_nan (x y z : Float32') : { x : Float32' // x.is_nan = true } :=
+  match x, y with
+  | .B754_infinity _, .B754_zero _ | .B754_zero _, .B754_infinity _ =>
+    if Archi.fma_invalid_mul_is_nan then
+      quiet_nan_32 (Archi.choose_nan_32 (Archi.default_nan_32 :: cons_pl z []))
+    else fma_nan_1 x y z
+  | _, _ => fma_nan_1 x y z
+
+/-! ### Arithmetic operations — Floats.v (all at `mode_NE`) -/
+
+/-- Floats.v `Float32.sqrt := Bsqrt 24 128 unop_nan mode_NE`. -/
+def sqrt : Float32' → Float32' := Bsqrt unop_nan .mode_NE
+
+/-- Floats.v `Float32.add := Bplus 24 128 binop_nan mode_NE`. -/
+def add : Float32' → Float32' → Float32' := Bplus binop_nan .mode_NE
+
+/-- Floats.v `Float32.sub := Bminus 24 128 binop_nan mode_NE`. -/
+def sub : Float32' → Float32' → Float32' := Bminus binop_nan .mode_NE
+
+/-- Floats.v `Float32.mul := Bmult 24 128 binop_nan mode_NE`. -/
+def mul : Float32' → Float32' → Float32' := Bmult binop_nan .mode_NE
+
+/-- Floats.v `Float32.div := Bdiv 24 128 binop_nan mode_NE`. -/
+def div : Float32' → Float32' → Float32' := Bdiv binop_nan .mode_NE
+
+/-- Floats.v `Float32.fma := Bfma 24 128 fma_nan mode_NE`. -/
+def fma : Float32' → Float32' → Float32' → Float32' := Bfma fma_nan .mode_NE
+
+/-! ### Conversions to/from integers — Floats.v `Float32.of_int` … `to_longu` -/
+
+/-- Floats.v `Float32.to_int`. -/
+def to_int (f : Float32') : Option Int32 :=
+  (ZofB_range f I32.min_signed I32.max_signed).map I32.repr
+
+/-- Floats.v `Float32.to_intu`. -/
+def to_intu (f : Float32') : Option Int32 :=
+  (ZofB_range f 0 I32.max_unsigned).map I32.repr
+
+/-- Floats.v `Float32.to_long`. -/
+def to_long (f : Float32') : Option Int64 :=
+  (ZofB_range f I64.min_signed I64.max_signed).map I64.repr
+
+/-- Floats.v `Float32.to_longu`. -/
+def to_longu (f : Float32') : Option Int64 :=
+  (ZofB_range f 0 I64.max_unsigned).map I64.repr
+
+/-- Floats.v `Float32.of_int := BofZ 24 128 (Int.signed n)`. -/
+def of_int (n : Int32) : Float32' := BofZ (I32.signed n)
+
+/-- Floats.v `Float32.of_intu`. -/
+def of_intu (n : Int32) : Float32' := BofZ (I32.unsigned n)
+
+/-- Floats.v `Float32.of_long`. -/
+def of_long (n : Int64) : Float32' := BofZ (I64.signed n)
+
+/-- Floats.v `Float32.of_longu`. -/
+def of_longu (n : Int64) : Float32' := BofZ (I64.unsigned n)
+
+-- TODO(flocq-strategy, Stage 2+): Float32.from_parsed (Bparse), exact_inverse
+-- (Bexact_inverse) — see docs/flocq-strategy.md §1.
+-- NOTE: CompCert's Float32.of_long/of_longu round-to-odd equivalence lemmas
+-- (`of_longu_double_round` etc., via `BofZ_round_odd`) are Stage-2 theorems;
+-- the *definitions* above are already the faithful ones.
+
+end Float32'
+
+/-! ## Single ↔ double conversion — Floats.v `Float.to_single_nan`,
+    `Float.to_single`, `Float32.of_double`, `Float32.to_double`.
+    (Placed after both modules because `to_single_nan` needs
+    `Float32'.default_nan`/`quiet_nan_32`; in Coq the quiet-NaN builders are
+    top-level and the ordering issue does not arise.) -/
+
+namespace Float
+
+open Flocq BinaryFloat
+
+/-- Floats.v `Float.to_single_nan`. -/
+def to_single_nan (f : Float) : { x : Float32' // x.is_nan = true } :=
+  match f with
+  | .B754_nan s p _ =>
+    if Archi.float_conversion_default_nan then Float32'.default_nan
+    else quiet_nan_32 (s, reduce_nan_payload p)
+  | _ => Float32'.default_nan
+
+/-- Floats.v `Float.to_single := Bconv 53 1024 24 128 to_single_nan mode_NE`. -/
+def to_single : Float → Float32' := Bconv to_single_nan .mode_NE
+
+end Float
+
+namespace Float32'
+
+/-- Floats.v `Float32.of_double := Float.to_single`. -/
+def of_double : Float → Float32' := Float.to_single
+
+/-- Floats.v `Float32.to_double := Float.of_single`. -/
+def to_double : Float32' → Float := Float.of_single
 
 end Float32'
 

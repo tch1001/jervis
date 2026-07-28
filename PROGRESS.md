@@ -46,31 +46,29 @@ genuinely disjoint.
   file per agent — never edit a shared progress file.)
 - Do not git commit (the orchestrator commits).
 
-## Status (2026-07-28, after wave 2 — wave 3 IN FLIGHT)
+## Status (2026-07-28, after wave 3 — wave 4 IN FLIGHT)
 
-Done & green (zero sorry/custom axioms), see README table for detail:
-- Lib/Positive, Lib/Coqlib, Lib/Maps (PTree complete + PMap; IMap/ZMap TODO),
-  Lib/Integers (I32+I64; TODOs listed in-file), Common/Errors,
-  Flocq/Binary + Flocq/Bits (kernel; round-trip proofs TODO), Lib/Floats
-  (neg/abs/cmp; arithmetic in flight), Common/AST (complete).
+~11,900 lines, ~690 theorems, zero sorry/axioms, root build green.
+Done (see README table): Lib/Positive, Lib/Coqlib, Lib/Maps (PTree+PMap),
+Lib/Integers (I32+I64), Lib/Lattice (LBoolean/LFlat/LProd/LOption/LPMap1/LPMap;
+LFSet TODO), Lib/Ordered, Lib/Iteration (WfIter+PrimIter), Common/Errors,
+Common/AST, Common/Values (2745 lines: Val ops, lessdef, inject, POfs;
+float-op + integer-op TODO blocks listed in-file), Common/Memdata (complete
+incl. decode_encode_val_general — carries 2 hypotheses pending Flocq bit
+round-trips — and memval_inject section), Flocq/Binary+Bits+Round (computable
+IEEE-754 arithmetic all modes; Tests.lean = 75 passing #guards; correctness
+proofs = stage 3 TODO), Lib/Floats (add/sub/mul/div/fma/sqrt, conversions,
+x86 NaN policy).
 
-**Wave 3 in flight** (4 agents, launched ~09:30):
-1. Common/Values.lean — Val, ops, lessdef, inject
-2. Common/Memdata.lean — chunks, byte encoding, encode_val/decode_val
-   (phase 2 polls for Values)
-3. Lib/Lattice.lean + Lib/Ordered.lean + Lib/Iteration.lean
-4. Flocq arithmetic (Round.lean: Bplus/Bmult/Bdiv/binary_round pipeline,
-   computable, no axioms) + Floats.v ops + Flocq/Tests.lean #guard suite
-If resuming with these unfinished: check files exist/build, read their
-`-- TODO` comments and any docs/progress/*.md, and re-run or respawn.
-
-## Work queue (dependency-ordered; pull next wave from the top)
-
-Wave 4 (after Values/Memdata land): **Memory.v** — the memory model. Big and
-proof-hard; split across 2 agents (defs+basic properties / load-store lemmas)
-or 2 waves. Also: Common/Switch.v (needs Integers+Maps), Common/Unityping.v,
-lib/UnionFind.v, lib/Wfsimpl.v if needed by Iteration; Flocq round-trip proofs
-(Bits.v TODOs); IEEE754_extra (BofZ/ZofB) if wave-3 FP agent TODO'd them.
+**Wave 4 in flight** (5 agents):
+1. Common/Memory.lean — memory model defs + as much of load/store/alloc/free
+   theory as fits (continuation expected in wave 5)
+2. Lib/Integers.lean ext: fold in Values.lean's I32/I64 gap-fills properly +
+   add_carry/sub_overflow/negative/shr_carry/shrx (+64-bit), mods_divs, etc.
+3. Common/Values.lean ext: float ops now unblocked (Float.add etc. exist);
+   integer-blocked lemmas (polls agent 2); deletes gap-fill section
+4. Flocq Bits round-trip proofs; then discharge Memdata's 2 hypotheses
+5. Common/Switch.v + Common/Unityping.v + lib/UnionFind.v
 
 Wave 5–6: **Globalenvs.v** (needs Memory), **Events.v** (needs Memory, Values,
 Globalenvs), **Smallstep.v** (needs Events; the simulation framework —

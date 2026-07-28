@@ -54,7 +54,7 @@ def iterate (a : A) : B :=
     fixpoint equations). -/
 theorem unroll_iterate (a : A) :
     iterate step ord ord_wf step_decr a =
-      match h : step a with
+      match _h : step a with
       | .inl b => b
       | .inr a' => iterate step ord ord_wf step_decr a' := by
   unfold iterate
@@ -67,7 +67,10 @@ theorem iterate_prop (P : A → Prop) (Q : B → Prop)
     (step_prop : ∀ a, P a →
       match step a with | .inl b => Q b | .inr a' => P a')
     (a : A) : P a → Q (iterate step ord ord_wf step_decr a) := by
-  refine WellFounded.induction ord_wf a fun x ih hx => ?_
+  refine WellFounded.induction
+    (C := fun a => P a → Q (iterate step ord ord_wf step_decr a))
+    ord_wf a fun x ih => ?_
+  intro hx
   rw [unroll_iterate]
   have hs := step_prop x hx
   split
@@ -123,7 +126,7 @@ theorem iter_prop (P : A → Prop) (Q : B → Prop)
     cases step a <;> intro h hs
     · cases h
       exact hs
-    · exact fun _ => ih _ b h hs
+    · exact ih _ b h hs
 
 /-- `PrimIter.iterate_prop`. -/
 theorem iterate_prop (P : A → Prop) (Q : B → Prop)
