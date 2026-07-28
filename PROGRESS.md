@@ -46,62 +46,37 @@ genuinely disjoint.
   file per agent — never edit a shared progress file.)
 - Do not git commit (the orchestrator commits).
 
-## Status (2026-07-28, after wave 3 — wave 4 IN FLIGHT)
+## Status (2026-07-29, wave 4/5 COMPLETE — wave 5 IN FLIGHT)
 
-~11,900 lines, ~690 theorems, zero sorry/axioms, root build green.
-Done (see README table): Lib/Positive, Lib/Coqlib, Lib/Maps (PTree+PMap),
-Lib/Integers (I32+I64), Lib/Lattice (LBoolean/LFlat/LProd/LOption/LPMap1/LPMap;
-LFSet TODO), Lib/Ordered, Lib/Iteration (WfIter+PrimIter), Common/Errors,
-Common/AST, Common/Values (2745 lines: Val ops, lessdef, inject, POfs;
-float-op + integer-op TODO blocks listed in-file), Common/Memdata (complete
-incl. decode_encode_val_general — carries 2 hypotheses pending Flocq bit
-round-trips — and memval_inject section), Flocq/Binary+Bits+Round (computable
-IEEE-754 arithmetic all modes; Tests.lean = 75 passing #guards; correctness
-proofs = stage 3 TODO), Lib/Floats (add/sub/mul/div/fma/sqrt, conversions,
-x86 NaN policy).
+~17,900 lines, zero sorry/axioms, root build green (commit `ac31d76`).
+Done (see README table): everything from wave 3, PLUS
+Common/Memory (full pre-injection theory, import enabled), Lib/Integers ext
+(add_carry/sub_overflow/negative/shr_carry/shrx/mods_divs/pow2/translate_cmpu;
+Values' I32.mulhs/mulhu gap-fill absorbed), Common/Switch, Common/Unityping,
+Lib/UnionFind (well-founded find/compress).
 
-**WAVE 4 INTERRUPTED — monthly spend limit hit 2026-07-28 ~10:35.**
-State secured; RESUME NOTES (next session: restart these as fresh agents with
-the boilerplate; the checkpoint commit `ca19e08` holds all partial work):
+**WAVE 5 IN FLIGHT** (agents launched 2026-07-29):
+1. Common/Linking.lean — common/Linking.v (936 l), deps all green. UNBLOCKS
+   Globalenvs.
+2. LCC/Lib/BoolEqual.lean + LCC/Lib/Decidableplus.lean — tiny lib files,
+   dep of x86/Machregs later.
+3. Backend/Registers.lean — backend/Registers.v (99 l).
+4. Backend/Kildall.lean — backend/Kildall.v (1645 l), dataflow framework;
+   deps (Coqlib/Iteration/Maps/Lattice) all ported.
+5. Lib/Builtins0/1 + Common/Builtins — needed by Events.
 
-1. Common/Memory.lean — EXISTS, RED, import parked (commented out) in
-   LCC.lean. Agent died at "add import + build" step, so the file is
-   written but never survived a build iteration. Known issue: its
-   load_store_similar/load_store_same (~lines 1171-1220) call
-   decode_encode_val_general with hf64/hf32 args that NO LONGER EXIST
-   (signature became hypothesis-free) — drop those args. Then iterate to
-   green, re-enable the import. Original task: wave-4 agent-1 spec (defs +
-   ZMap + ops + load/store theory; stop before extends/inject).
-2. Lib/Integers.lean ext — agent died mid-write leaving broken edits;
-   working tree was RESTORED to the wave-3 green version (partial work
-   preserved only in commit ca19e08: `git show ca19e08:LCC/Lib/Integers.lean`).
-   Restart from the wave-4 agent-2 spec (absorb Values gap-fills +
-   add_carry/sub_overflow/negative/shr_carry/shrx/mods_divs/pow2/translate_cmpu).
-3. Common/Values.lean — phase 1 (float ops) LANDED GREEN (16 conversions,
-   addf-family, floatofwords, Float.from_words gap-fill in Floats.lean).
-   Phase 2 (delete gap-fill section, integer-blocked lemmas) never ran —
-   folds into the restarted agent-2/3 pair (same polling scheme).
-4. Flocq Bits round-trips — COMPLETE and green (both round-trips, decoder
-   restructured to FF2B+proof, Float.of_to_bits/to_of_bits, Memdata
-   hypotheses discharged). Nothing to resume. docs/progress/FlocqBits.md.
-5. Switch/Unityping/UnionFind — Switch.lean + Unityping.lean EXIST (agent
-   died "fixing length_solve_rec's two failing cases" in Unityping);
-   UnionFind.lean was never created. Neither is imported by LCC.lean, so
-   root build is unaffected. Check each: build, fix or finish per the
-   wave-4 agent-5 spec.
+Wave 6 (launch when Linking lands): **Globalenvs.v** (needs Linking, Memory,
+Values, AST + Archi stub — keep using the stub in AST.lean for now; a proper
+LCC/Archi.lean from x86_64/Archi.v is queued for a quiet integration moment).
+Wave 7: **Events.v** (needs Globalenvs, Builtins, Intv fragment in
+Memory.lean). Wave 8: **Smallstep.v** (port star/plus/forward/backward
+simulation diagrams EXACTLY). Wave 9: **Behaviors.v** + **Determinism.v**.
 
-Wave 5–6: **Globalenvs.v** (needs Memory), **Events.v** (needs Memory, Values,
-Globalenvs), **Smallstep.v** (needs Events; the simulation framework —
-port star/plus/forward_simulation/backward_simulation diagrams EXACTLY),
-**Behaviors.v**, **Determinism.v**, **common/Linking.v** (match_program
-machinery; AST.lean's transform lemmas reference it).
+Wave 10+: IR definitions: backend/Cminor.v, CminorSel.v, RTL.v,
+x86/Op.v (+ proper LCC/Archi.lean replacing the stub in AST.lean),
+x86/Machregs.v.
 
-Wave 7+: IR definitions: backend/Cminor.v, CminorSel.v, RTL.v, Registers.v,
-x86/Op.v (+ x86_64/Archi.v → proper LCC/Archi.lean, replacing the stub in
-AST.lean), x86/Machregs.v. Then backend/Kildall.v (dataflow, needs Lattice +
-Iteration).
-
-Wave 8–9 (proof-of-concept pass, serial attention likely): RTLgen —
+Wave 11–12 (proof-of-concept pass, serial attention likely): RTLgen —
 backend/RTLgen.v + RTLgenspec.v + RTLgenproof.v, with cfrontend/Cminorgen
 alternative. Requires Smallstep + Globalenvs + Memory done.
 
