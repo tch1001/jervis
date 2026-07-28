@@ -10,8 +10,11 @@ import LCC.Lib.Integers
 import LCC.Common.AST
 import LCC.Common.Values
 import LCC.Common.Memdata
--- import LCC.Common.Memory  -- PARKED: mid-port, red (see PROGRESS.md wave-4 resume notes)
+import LCC.Common.Memory
 import LCC.Flocq.Binary
 import LCC.Flocq.Bits
 import LCC.Flocq.Round
 import LCC.Lib.Floats
+import LCC.Lib.UnionFind
+import LCC.Common.Switch
+import LCC.Common.Unityping

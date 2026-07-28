@@ -29,18 +29,14 @@ namespace LCC
 /-! ## Missing `Int`/`Int64` operations
 
   Operations of Integers.v used by Values.v that LCC/Lib/Integers.lean does
-  not provide yet. They are defined here, in the `I32`/`I64` namespaces, with
-  their CompCert names.
+  not provide yet. They are defined here, in the `I64` namespace, with
+  their CompCert names. (`I32.mulhs`/`I32.mulhu` used to be gap-filled here
+  and now live in Integers.lean.)
   TODO(integers): move to LCC/Lib/Integers.lean with the rest of the module. -/
 
 namespace I32
 
-/-- Integers.v `Int.mulhs`: high half of the full signed product
-    (Coq `Z.div` is floor division, hence `Int.fdiv`). -/
-def mulhs (x y : Int32) : Int32 := repr ((signed x * signed y).fdiv modulus)
-
-/-- Integers.v `Int.mulhu`: high half of the full unsigned product. -/
-def mulhu (x y : Int32) : Int32 := repr ((unsigned x * unsigned y).fdiv modulus)
+-- `mulhs`/`mulhu` moved to LCC/Lib/Integers.lean (wave-4 Integers extension).
 
 end I32
 

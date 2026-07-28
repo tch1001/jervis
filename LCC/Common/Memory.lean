@@ -843,7 +843,9 @@ theorem load_cast (m : Mem) (chunk : MemoryChunk) (b : Block) (ofs : Int)
     | _ => True := by
   have hres := load_result chunk m b ofs v h
   subst hres
-  cases chunk <;> exact decode_val_cast _ _
+  have hd := decode_val_cast chunk
+    (getN (size_chunk_nat chunk) ofs (PMap.get b m.mem_contents))
+  cases chunk <;> exact hd
 
 /-- Memory.v `Mem.load_bool_int8_unsigned`. -/
 theorem load_bool_int8_unsigned (m : Mem) (b : Block) (ofs : Int) :
@@ -913,7 +915,7 @@ theorem loadv_load (chunk : MemoryChunk) (b : Block) (ofs : Ptrofs) (v : Val)
   by_cases hle : POfs.unsigned ofs + size_chunk chunk ≤ I64.modulus
   · rwa [if_pos hle] at h
   · rw [if_neg hle] at h
-    exact Option.noConfusion h
+    exact nomatch h
 
 /-! ### Properties related to `loadbytes` -/
 
@@ -944,6 +946,7 @@ theorem loadbytes_load (chunk : MemoryChunk) (m : Mem) (b : Block) (ofs : Int)
   unfold load
   have hva : valid_access m chunk b ofs .Readable := ⟨hr, ha⟩
   rw [if_pos hva, ← h]
+  rfl
 
 /-- Memory.v `Mem.load_loadbytes`. -/
 theorem load_loadbytes (chunk : MemoryChunk) (m : Mem) (b : Block) (ofs : Int)
@@ -1104,7 +1107,7 @@ theorem store_valid_access_3 : valid_access m1 chunk b ofs .Writable := by
   · exact hv
   · unfold store at STORE
     rw [if_neg hv] at STORE
-    exact Option.noConfusion STORE
+    exact nomatch STORE
 
 /-- Memory.v `Mem.store_access`. -/
 theorem store_access : m2.mem_access = m1.mem_access := by
@@ -1172,14 +1175,8 @@ theorem store_valid_access_2 (chunk' : MemoryChunk) (b' : Block) (ofs' : Int)
   ⟨fun o ho => perm_store_2 chunk m1 b ofs v m2 STORE b' o .Cur p (h.1 o ho),
    h.2⟩
 
-/-- Memory.v `Mem.load_store_similar`.
-
-    TODO(flocq): carries the `Float.of_to_bits`/`Float32.of_to_bits`
-    hypotheses of `Memdata.decode_encode_val_general`; drop them once
-    the Flocq bit-level round-trips land (cf. LCC/Common/Memdata.lean). -/
+/-- Memory.v `Mem.load_store_similar`. -/
 theorem load_store_similar
-    (hf64 : ∀ f : Float, Float.of_bits (Float.to_bits f) = f)
-    (hf32 : ∀ f : Float32', Float32'.of_bits (Float32'.to_bits f) = f)
     (chunk' : MemoryChunk)
     (hsz : size_chunk chunk' = size_chunk chunk)
     (hal : align_chunk chunk' ≤ align_chunk chunk) :
@@ -1200,31 +1197,25 @@ theorem load_store_similar
     rw [hsz]
   rw [← hlen, getN_setN_same] at hres
   rw [hres]
-  exact decode_encode_val_general hf64 hf32 v chunk chunk'
+  exact decode_encode_val_general v chunk chunk'
 
-/-- Memory.v `Mem.load_store_similar_2`. TODO(flocq): hypotheses as in
-    `load_store_similar`. -/
+/-- Memory.v `Mem.load_store_similar_2`. -/
 theorem load_store_similar_2
-    (hf64 : ∀ f : Float, Float.of_bits (Float.to_bits f) = f)
-    (hf32 : ∀ f : Float32', Float32'.of_bits (Float32'.to_bits f) = f)
     (chunk' : MemoryChunk)
     (hsz : size_chunk chunk' = size_chunk chunk)
     (hal : align_chunk chunk' ≤ align_chunk chunk)
     (hty : type_of_chunk chunk' = type_of_chunk chunk) :
     load chunk' m2 b ofs = some (Val.load_result chunk' v) := by
   obtain ⟨v', A, B⟩ :=
-    load_store_similar chunk m1 b ofs v m2 STORE hf64 hf32 chunk' hsz hal
+    load_store_similar chunk m1 b ofs v m2 STORE chunk' hsz hal
   rw [A]
   exact congrArg some
     (decode_encode_val_similar v chunk chunk' v' hty.symm hsz.symm B)
 
-/-- Memory.v `Mem.load_store_same`. TODO(flocq): hypotheses as in
-    `load_store_similar`. -/
-theorem load_store_same
-    (hf64 : ∀ f : Float, Float.of_bits (Float.to_bits f) = f)
-    (hf32 : ∀ f : Float32', Float32'.of_bits (Float32'.to_bits f) = f) :
+/-- Memory.v `Mem.load_store_same`. -/
+theorem load_store_same :
     load chunk m2 b ofs = some (Val.load_result chunk v) :=
-  load_store_similar_2 chunk m1 b ofs v m2 STORE hf64 hf32 chunk rfl
+  load_store_similar_2 chunk m1 b ofs v m2 STORE chunk rfl
     (Int.le_refl _) rfl
 
 /-- Memory.v `Mem.load_store_other`. -/
@@ -1313,7 +1304,7 @@ theorem storev_store (chunk : MemoryChunk) (b : Block) (ofs : Ptrofs)
   by_cases hle : POfs.unsigned ofs + size_chunk chunk ≤ I64.modulus
   · rwa [if_pos hle] at h
   · rw [if_neg hle] at h
-    exact Option.noConfusion h
+    exact nomatch h
 
 /-- Memory.v `Mem.setN_in`. -/
 theorem setN_in (vl : List Memval) (p q : Int) (c : ZMap.t Memval)
@@ -1329,6 +1320,21 @@ theorem setN_in (vl : List Memval) (p q : Int) (c : ZMap.t Memval)
       exact List.mem_cons_self
     · refine List.mem_cons_of_mem a (ih (p + 1) (ZMap.set p a c) ?_)
       simp at h
+      omega
+
+/-- Memory.v `Mem.getN_in`. -/
+theorem getN_in (c : ZMap.t Memval) (q : Int) (n : Nat) (p : Int)
+    (h : p ≤ q ∧ q < p + n) :
+    ZMap.get q c ∈ getN n p c := by
+  induction n generalizing p with
+  | zero => simp at h; omega
+  | succ n' ih =>
+    show ZMap.get q c ∈ ZMap.get p c :: getN n' (p + 1) c
+    by_cases he : p = q
+    · subst he
+      exact List.mem_cons_self
+    · refine List.mem_cons_of_mem _ (ih (p + 1) ?_)
+      push_cast at h ⊢
       omega
 
 /-- Memory.v `Mem.load_store_overlap`. -/
@@ -1381,8 +1387,10 @@ theorem load_store_overlap (chunk : MemoryChunk) (m1 : Mem) (b : Block)
               (setN (mv1 :: mvl) ofs (PMap.get b m1.mem_contents)) = mv1 := by
             show ZMap.get ofs (setN mvl (ofs + 1) (ZMap.set ofs mv1 _)) = mv1
             rw [setN_outside mvl _ (ofs + 1) ofs (by omega), ZMap.gss]
-          rw [← hget]
-          exact getN_in _ ofs sz' (ofs' + 1) ⟨by omega, by omega⟩
+          have hin := getN_in
+            (setN (mv1 :: mvl) ofs (PMap.get b m1.mem_contents))
+            ofs sz' (ofs' + 1) ⟨by omega, by omega⟩
+          rwa [hget] at hin
 
 /-- Memory.v `Mem.compat_pointer_chunks`. -/
 def compat_pointer_chunks (chunk1 chunk2 : MemoryChunk) : Prop :=
@@ -1425,11 +1433,14 @@ theorem load_pointer_store (chunk : MemoryChunk) (m1 : Mem) (b : Block)
   obtain ⟨mv1, mvl, mv1', mvl', ENC, DEC, CASES⟩ :=
     load_store_overlap chunk m1 b' ofs v m2 chunk' ofs' _ hst hld
       (by omega) (by omega)
+  generalize hres : (Vptr v_b v_o : Val) = vres at DEC
   cases DEC with
-  | b b1 mvl0 v0 hv hrest => exact False.elim hv
+  | u mvl0 => exact nomatch hres
+  | b b1 mvl0 v0 hv hrest => subst hres; exact False.elim hv
   | f v0 q i mvl0 hchunk' hq' hsz' hrest' =>
-    rename_i heq
-    -- `heq : Val.load_result chunk' v0 = Vptr v_b v_o` (index equation)
+    -- `hres : Vptr v_b v_o = Val.load_result chunk' v0`; the `generalize`
+    -- also abstracted the goal, so rewrite it back to the `Vptr` form.
+    rw [← hres]
     rcases CASES with ⟨hA, hB⟩ | ⟨hA, hB⟩ | ⟨hA, hB⟩
     · -- same offset: the fragment heads coincide
       subst hA
@@ -1439,9 +1450,9 @@ theorem load_pointer_store (chunk : MemoryChunk) (m1 : Mem) (b : Block)
       | f qe ie mvl1 hchunk hqe hsze hreste =>
         obtain ⟨hveq, hqeq, hieq⟩ := Memval.Fragment.inj hB
         subst hveq
-        have hvp : v = Vptr v_b v_o := by
+        have hvp : v0 = Vptr v_b v_o := by
           rcases hchunk' with rfl | rfl | rfl | rfl <;>
-            cases v <;>
+            cases v0 <;>
             simp_all [Val.load_result, Archi.ptr64]
         refine Or.inl ⟨hvp, ?_, rfl, rfl⟩
         exact compat_pointer_chunks_true chunk chunk' hchunk hchunk'
@@ -1450,14 +1461,14 @@ theorem load_pointer_store (chunk : MemoryChunk) (m1 : Mem) (b : Block)
       exfalso
       cases ENC with
       | f qe ie mvl1 hchunk hqe hsze hreste =>
-        obtain ⟨j, hj, hjne⟩ := hreste mv1' hB
+        obtain ⟨j, hj, hjne⟩ := hreste _ hB
         obtain ⟨hveq, hqeq, hieq⟩ := Memval.Fragment.inj hj
         subst hqeq hieq
         exact hjne hsz'
       | b b1 mvl1 hv hrest =>
-        obtain ⟨b2, hb2⟩ := hrest mv1' hB
+        obtain ⟨b2, hb2⟩ := hrest _ hB
         exact Memval.noConfusion hb2
-      | u mvl1 hrest => exact Memval.noConfusion (hrest mv1' hB)
+      | u mvl1 hrest => exact Memval.noConfusion (hrest _ hB)
     · -- load strictly below the store: mv1 is a continuation fragment
       exfalso
       obtain ⟨j, hj, hjne⟩ := hrest' mv1 hB
@@ -1465,20 +1476,1142 @@ theorem load_pointer_store (chunk : MemoryChunk) (m1 : Mem) (b : Block)
       cases ENC with
       | f qe ie mvl1 hchunk hqe hsze hreste => exact hjne hsze
 
-/-- Memory.v `Mem.getN_in`. -/
-theorem getN_in (c : ZMap.t Memval) (q : Int) (n : Nat) (p : Int)
-    (h : p ≤ q ∧ q < p + n) :
-    ZMap.get q c ∈ getN n p c := by
-  induction n generalizing p with
-  | zero => simp at h; omega
-  | succ n' ih =>
-    show ZMap.get q c ∈ ZMap.get p c :: getN n' (p + 1) c
-    by_cases he : p = q
-    · subst he
-      exact List.mem_cons_self
-    · refine List.mem_cons_of_mem _ (ih (p + 1) ?_)
-      push_cast at h ⊢
-      omega
+/-- Memory.v `Mem.load_store_pointer_overlap`. -/
+theorem load_store_pointer_overlap (chunk : MemoryChunk) (m1 : Mem)
+    (b : Block) (ofs : Int) (v_b : Block) (v_o : Ptrofs) (m2 : Mem)
+    (chunk' : MemoryChunk) (ofs' : Int) (v : Val)
+    (hst : store chunk m1 b ofs (Vptr v_b v_o) = some m2)
+    (hld : load chunk' m2 b ofs' = some v)
+    (hne : ofs' ≠ ofs)
+    (h1 : ofs' + size_chunk chunk' > ofs)
+    (h2 : ofs + size_chunk chunk > ofs') :
+    v = Vundef := by
+  obtain ⟨mv1, mvl, mv1', mvl', ENC, DEC, CASES⟩ :=
+    load_store_overlap chunk m1 b ofs (Vptr v_b v_o) m2 chunk' ofs' v
+      hst hld h1 h2
+  rcases CASES with ⟨hA, hB⟩ | ⟨hA, hB⟩ | ⟨hA, hB⟩
+  · exact absurd hA hne
+  · -- load strictly above the store
+    cases ENC with
+    | f qe ie mvl1 hchunk hqe hsze hreste =>
+      obtain ⟨j, hj, hjne⟩ := hreste _ hB
+      subst hj
+      cases DEC with
+      | f v1 q1 i1 mvl0 hchunk' hq' hsz' hrest' => exact absurd hsz' hjne
+      | u mvl0 => rfl
+    | b b1 mvl1 hv hrest => exact False.elim hv
+    | u mvl1 hrest =>
+      have hu := hrest _ hB
+      subst hu
+      cases DEC with
+      | u mvl0 => rfl
+  · -- load strictly below the store
+    cases DEC with
+    | f v1 q1 i1 mvl0 hchunk' hq' hsz' hrest' =>
+      obtain ⟨j, hj, hjne⟩ := hrest' _ hB
+      subst hj
+      cases ENC with
+      | f qe ie mvl1 hchunk hqe hsze hreste => exact absurd hsze hjne
+    | b b1 mvl0 v1 hv hrest =>
+      obtain ⟨b2, hb2⟩ := hrest _ hB
+      subst hb2
+      cases ENC with
+      | b b1' mvl1 hv' hrest' => exact False.elim hv'
+    | u mvl0 => rfl
+
+/-- Memory.v `Mem.load_store_pointer_mismatch`. -/
+theorem load_store_pointer_mismatch (chunk : MemoryChunk) (m1 : Mem)
+    (b : Block) (ofs : Int) (v_b : Block) (v_o : Ptrofs) (m2 : Mem)
+    (chunk' : MemoryChunk) (v : Val)
+    (hst : store chunk m1 b ofs (Vptr v_b v_o) = some m2)
+    (hld : load chunk' m2 b ofs = some v)
+    (hcompat : ¬ compat_pointer_chunks chunk chunk') :
+    v = Vundef := by
+  obtain ⟨mv1, mvl, mv1', mvl', ENC, DEC, CASES⟩ :=
+    load_store_overlap chunk m1 b ofs (Vptr v_b v_o) m2 chunk' ofs v hst hld
+      (by have := size_chunk_pos chunk'; omega)
+      (by have := size_chunk_pos chunk; omega)
+  rcases CASES with ⟨hA, hB⟩ | ⟨hA, hB⟩ | ⟨hA, hB⟩
+  · -- the fragment heads coincide
+    cases DEC with
+    | u mvl0 => rfl
+    | b b1 mvl0 v1 hv hrest =>
+      cases ENC with
+      | f qe ie mvl1 hchunk hqe hsze hreste => exact Memval.noConfusion hB
+      | b b1' mvl1 hv' hrest' => exact False.elim hv'
+      | u mvl1 hrest' => exact Memval.noConfusion hB
+    | f v1 q1 i1 mvl0 hchunk' hq' hsz' hrest' =>
+      cases ENC with
+      | b b1 mvl1 hv hrest => exact Memval.noConfusion hB
+      | u mvl1 hrest => exact Memval.noConfusion hB
+      | f qe ie mvl1 hchunk hqe hsze hreste =>
+        obtain ⟨hveq, hqeq, hieq⟩ := Memval.Fragment.inj hB
+        exact absurd
+          (compat_pointer_chunks_true chunk chunk' hchunk hchunk'
+            (by rw [← hqe, ← hqeq]; exact hq'))
+          hcompat
+  · omega
+  · omega
+
+/-- Memory.v `Mem.store_similar_chunks`. -/
+theorem store_similar_chunks (chunk1 chunk2 : MemoryChunk) (v1 v2 : Val)
+    (m : Mem) (b : Block) (ofs : Int)
+    (henc : encode_val chunk1 v1 = encode_val chunk2 v2)
+    (hal : align_chunk chunk1 = align_chunk chunk2) :
+    store chunk1 m b ofs v1 = store chunk2 m b ofs v2 := by
+  have hsz : size_chunk chunk1 = size_chunk chunk2 := by
+    rw [size_chunk_conv chunk1, size_chunk_conv chunk2,
+      ← encode_val_length chunk1 v1, ← encode_val_length chunk2 v2, henc]
+  unfold store
+  by_cases hv1 : valid_access m chunk1 b ofs .Writable
+  · have hv2 : valid_access m chunk2 b ofs .Writable :=
+      valid_access_compat m chunk1 chunk2 b ofs .Writable hsz
+        (by omega) hv1
+    rw [if_pos hv1, if_pos hv2]
+    exact congrArg some (mkmem_ext (by rw [henc]) rfl rfl)
+  · have hv2 : ¬ valid_access m chunk2 b ofs .Writable := fun h =>
+      hv1 (valid_access_compat m chunk2 chunk1 b ofs .Writable hsz.symm
+        (by omega) h)
+    rw [if_neg hv1, if_neg hv2]
+
+/-- Memory.v `Mem.store_bool_unsigned_8`. -/
+theorem store_bool_unsigned_8 (m : Mem) (b : Block) (ofs : Int) (v : Val) :
+    store .Mbool m b ofs v = store .Mint8unsigned m b ofs v :=
+  store_similar_chunks _ _ v v m b ofs (by cases v <;> rfl) rfl
+
+/-- Memory.v `Mem.store_signed_unsigned_8`. -/
+theorem store_signed_unsigned_8 (m : Mem) (b : Block) (ofs : Int) (v : Val) :
+    store .Mint8signed m b ofs v = store .Mint8unsigned m b ofs v :=
+  store_similar_chunks _ _ v v m b ofs
+    (encode_val_int8_signed_unsigned v) rfl
+
+/-- Memory.v `Mem.store_signed_unsigned_16`. -/
+theorem store_signed_unsigned_16 (m : Mem) (b : Block) (ofs : Int) (v : Val) :
+    store .Mint16signed m b ofs v = store .Mint16unsigned m b ofs v :=
+  store_similar_chunks _ _ v v m b ofs
+    (encode_val_int16_signed_unsigned v) rfl
+
+/-- Memory.v `Mem.store_int8_zero_ext`. -/
+theorem store_int8_zero_ext (m : Mem) (b : Block) (ofs : Int) (n : Int32) :
+    store .Mint8unsigned m b ofs (Vint (I32.zero_ext 8 n)) =
+      store .Mint8unsigned m b ofs (Vint n) :=
+  store_similar_chunks _ _ _ _ m b ofs (encode_val_int8_zero_ext n) rfl
+
+/-- Memory.v `Mem.store_int8_sign_ext`. -/
+theorem store_int8_sign_ext (m : Mem) (b : Block) (ofs : Int) (n : Int32) :
+    store .Mint8signed m b ofs (Vint (I32.sign_ext 8 n)) =
+      store .Mint8signed m b ofs (Vint n) :=
+  store_similar_chunks _ _ _ _ m b ofs (encode_val_int8_sign_ext n) rfl
+
+/-- Memory.v `Mem.store_int16_zero_ext`. -/
+theorem store_int16_zero_ext (m : Mem) (b : Block) (ofs : Int) (n : Int32) :
+    store .Mint16unsigned m b ofs (Vint (I32.zero_ext 16 n)) =
+      store .Mint16unsigned m b ofs (Vint n) :=
+  store_similar_chunks _ _ _ _ m b ofs (encode_val_int16_zero_ext n) rfl
+
+/-- Memory.v `Mem.store_int16_sign_ext`. -/
+theorem store_int16_sign_ext (m : Mem) (b : Block) (ofs : Int) (n : Int32) :
+    store .Mint16signed m b ofs (Vint (I32.sign_ext 16 n)) =
+      store .Mint16signed m b ofs (Vint n) :=
+  store_similar_chunks _ _ _ _ m b ofs (encode_val_int16_sign_ext n) rfl
+
+/-! ### Properties related to `storebytes` -/
+
+/-- Memory.v `Mem.range_perm_storebytes` (stated with `∃` rather than a
+    `sig` type). -/
+theorem range_perm_storebytes (m1 : Mem) (b : Block) (ofs : Int)
+    (bytes : List Memval)
+    (h : range_perm m1 b ofs (ofs + bytes.length) .Cur .Writable) :
+    ∃ m2, storebytes m1 b ofs bytes = some m2 :=
+  ⟨_, by unfold storebytes; rw [if_pos h]⟩
+
+/-- Memory.v `Mem.storebytes_store`. -/
+theorem storebytes_store (m1 : Mem) (b : Block) (ofs : Int)
+    (chunk : MemoryChunk) (v : Val) (m2 : Mem)
+    (hsb : storebytes m1 b ofs (encode_val chunk v) = some m2)
+    (ha : align_chunk chunk ∣ ofs) :
+    store chunk m1 b ofs v = some m2 := by
+  unfold storebytes at hsb
+  by_cases hr : range_perm m1 b ofs (ofs + (encode_val chunk v).length)
+      .Cur .Writable
+  · rw [if_pos hr] at hsb
+    have hva : valid_access m1 chunk b ofs .Writable := by
+      refine ⟨?_, ha⟩
+      rw [size_chunk_conv chunk, ← encode_val_length chunk v]
+      exact hr
+    unfold store
+    rw [if_pos hva]
+    exact hsb
+  · rw [if_neg hr] at hsb
+    exact nomatch hsb
+
+/-- Memory.v `Mem.store_storebytes`. -/
+theorem store_storebytes (m1 : Mem) (b : Block) (ofs : Int)
+    (chunk : MemoryChunk) (v : Val) (m2 : Mem)
+    (h : store chunk m1 b ofs v = some m2) :
+    storebytes m1 b ofs (encode_val chunk v) = some m2 := by
+  have hva := store_valid_access_3 chunk m1 b ofs v m2 h
+  unfold store at h
+  rw [if_pos hva] at h
+  have hr : range_perm m1 b ofs (ofs + (encode_val chunk v).length)
+      .Cur .Writable := by
+    have hr' := hva.1
+    rw [size_chunk_conv chunk, ← encode_val_length chunk v] at hr'
+    exact hr'
+  unfold storebytes
+  rw [if_pos hr]
+  exact h
+
+section STOREBYTES
+
+variable (m1 : Mem) (b : Block) (ofs : Int) (bytes : List Memval) (m2 : Mem)
+  (STORE : storebytes m1 b ofs bytes = some m2)
+
+include STORE
+
+/-- Memory.v `Mem.storebytes_range_perm`. -/
+theorem storebytes_range_perm :
+    range_perm m1 b ofs (ofs + bytes.length) .Cur .Writable := by
+  by_cases hr : range_perm m1 b ofs (ofs + bytes.length) .Cur .Writable
+  · exact hr
+  · unfold storebytes at STORE
+    rw [if_neg hr] at STORE
+    exact nomatch STORE
+
+/-- Memory.v `Mem.storebytes_access`. -/
+theorem storebytes_access : m2.mem_access = m1.mem_access := by
+  unfold storebytes at STORE
+  rw [if_pos (storebytes_range_perm m1 b ofs bytes m2 STORE)] at STORE
+  injection STORE with h
+  rw [← h]
+
+/-- Memory.v `Mem.storebytes_mem_contents`. -/
+theorem storebytes_mem_contents :
+    m2.mem_contents = PMap.set b
+      (setN bytes ofs (PMap.get b m1.mem_contents)) m1.mem_contents := by
+  unfold storebytes at STORE
+  rw [if_pos (storebytes_range_perm m1 b ofs bytes m2 STORE)] at STORE
+  injection STORE with h
+  rw [← h]
+
+/-- Memory.v `Mem.perm_storebytes_1`. -/
+theorem perm_storebytes_1 (b' : Block) (ofs' : Int) (k : PermKind)
+    (p : Permission) (h : perm m1 b' ofs' k p) : perm m2 b' ofs' k p := by
+  unfold perm
+  rw [storebytes_access m1 b ofs bytes m2 STORE]
+  exact h
+
+/-- Memory.v `Mem.perm_storebytes_2`. -/
+theorem perm_storebytes_2 (b' : Block) (ofs' : Int) (k : PermKind)
+    (p : Permission) (h : perm m2 b' ofs' k p) : perm m1 b' ofs' k p := by
+  unfold perm at h
+  rw [storebytes_access m1 b ofs bytes m2 STORE] at h
+  exact h
+
+/-- Memory.v `Mem.storebytes_valid_access_1`. -/
+theorem storebytes_valid_access_1 (chunk' : MemoryChunk) (b' : Block)
+    (ofs' : Int) (p : Permission) (h : valid_access m1 chunk' b' ofs' p) :
+    valid_access m2 chunk' b' ofs' p :=
+  ⟨fun o ho => perm_storebytes_1 m1 b ofs bytes m2 STORE b' o .Cur p
+    (h.1 o ho), h.2⟩
+
+/-- Memory.v `Mem.storebytes_valid_access_2`. -/
+theorem storebytes_valid_access_2 (chunk' : MemoryChunk) (b' : Block)
+    (ofs' : Int) (p : Permission) (h : valid_access m2 chunk' b' ofs' p) :
+    valid_access m1 chunk' b' ofs' p :=
+  ⟨fun o ho => perm_storebytes_2 m1 b ofs bytes m2 STORE b' o .Cur p
+    (h.1 o ho), h.2⟩
+
+/-- Memory.v `Mem.nextblock_storebytes`. -/
+theorem nextblock_storebytes : m2.nextblock = m1.nextblock := by
+  unfold storebytes at STORE
+  rw [if_pos (storebytes_range_perm m1 b ofs bytes m2 STORE)] at STORE
+  injection STORE with h
+  rw [← h]
+
+/-- Memory.v `Mem.storebytes_valid_block_1`. -/
+theorem storebytes_valid_block_1 (b' : Block) (h : valid_block m1 b') :
+    valid_block m2 b' := by
+  unfold valid_block
+  rw [nextblock_storebytes m1 b ofs bytes m2 STORE]
+  exact h
+
+/-- Memory.v `Mem.storebytes_valid_block_2`. -/
+theorem storebytes_valid_block_2 (b' : Block) (h : valid_block m2 b') :
+    valid_block m1 b' := by
+  unfold valid_block at h
+  rw [nextblock_storebytes m1 b ofs bytes m2 STORE] at h
+  exact h
+
+/-- Memory.v `Mem.loadbytes_storebytes_same`. -/
+theorem loadbytes_storebytes_same :
+    loadbytes m2 b ofs (bytes.length : Int) = some bytes := by
+  have hr := storebytes_range_perm m1 b ofs bytes m2 STORE
+  have hr2 : range_perm m2 b ofs (ofs + (bytes.length : Int))
+      .Cur .Readable := fun o ho =>
+    perm_implies m2 b o .Cur .Writable .Readable
+      (perm_storebytes_1 m1 b ofs bytes m2 STORE b o .Cur .Writable
+        (hr o ho)) .perm_W_R
+  unfold loadbytes
+  rw [if_pos hr2]
+  congr 1
+  rw [storebytes_mem_contents m1 b ofs bytes m2 STORE, PMap.gss,
+    show ((bytes.length : Int)).toNat = bytes.length by omega]
+  exact getN_setN_same bytes ofs _
+
+/-- Memory.v `Mem.loadbytes_storebytes_disjoint`. -/
+theorem loadbytes_storebytes_disjoint (b' : Block) (ofs' len : Int)
+    (hlen : len ≥ 0)
+    (h : b' ≠ b ∨
+      Intv.disjoint (ofs', ofs' + len) (ofs, ofs + bytes.length)) :
+    loadbytes m2 b' ofs' len = loadbytes m1 b' ofs' len := by
+  unfold loadbytes
+  by_cases hr : range_perm m1 b' ofs' (ofs' + len) .Cur .Readable
+  · have hr2 : range_perm m2 b' ofs' (ofs' + len) .Cur .Readable :=
+      fun o ho => perm_storebytes_1 m1 b ofs bytes m2 STORE b' o .Cur
+        .Readable (hr o ho)
+    rw [if_pos hr, if_pos hr2]
+    congr 1
+    rw [storebytes_mem_contents m1 b ofs bytes m2 STORE, PMap.gsspec]
+    by_cases hb : b' = b
+    · rw [if_pos hb]
+      subst hb
+      apply getN_setN_disjoint
+      rcases h with h | h
+      · exact absurd rfl h
+      · rwa [Int.toNat_of_nonneg hlen]
+    · rw [if_neg hb]
+  · have hnr : ¬ range_perm m2 b' ofs' (ofs' + len) .Cur .Readable :=
+      fun h2 => hr (fun o ho =>
+        perm_storebytes_2 m1 b ofs bytes m2 STORE b' o .Cur .Readable
+          (h2 o ho))
+    rw [if_neg hr, if_neg hnr]
+
+/-- Memory.v `Mem.loadbytes_storebytes_other`. -/
+theorem loadbytes_storebytes_other (b' : Block) (ofs' len : Int)
+    (hlen : len ≥ 0)
+    (h : b' ≠ b ∨ ofs' + len ≤ ofs ∨ ofs + bytes.length ≤ ofs') :
+    loadbytes m2 b' ofs' len = loadbytes m1 b' ofs' len := by
+  apply loadbytes_storebytes_disjoint m1 b ofs bytes m2 STORE b' ofs' len hlen
+  rcases h with h | h | h
+  · exact Or.inl h
+  · exact Or.inr (Intv.disjoint_range _ _ (Or.inl h))
+  · exact Or.inr (Intv.disjoint_range _ _ (Or.inr h))
+
+/-- Memory.v `Mem.load_storebytes_other`. -/
+theorem load_storebytes_other (chunk : MemoryChunk) (b' : Block)
+    (ofs' : Int)
+    (h : b' ≠ b ∨ ofs' + size_chunk chunk ≤ ofs ∨
+      ofs + bytes.length ≤ ofs') :
+    load chunk m2 b' ofs' = load chunk m1 b' ofs' := by
+  unfold load
+  by_cases hv : valid_access m1 chunk b' ofs' .Readable
+  · rw [if_pos hv,
+      if_pos (storebytes_valid_access_1 m1 b ofs bytes m2 STORE chunk b'
+        ofs' .Readable hv)]
+    congr 2
+    rw [storebytes_mem_contents m1 b ofs bytes m2 STORE, PMap.gsspec]
+    by_cases hb : b' = b
+    · rw [if_pos hb]
+      subst hb
+      apply getN_setN_outside
+      have hc := size_chunk_conv chunk
+      rcases h with h | h | h
+      · exact absurd rfl h
+      · left; omega
+      · right; omega
+    · rw [if_neg hb]
+  · rw [if_neg hv,
+      if_neg (fun h2 => hv (storebytes_valid_access_2 m1 b ofs bytes m2
+        STORE chunk b' ofs' .Readable h2))]
+
+end STOREBYTES
+
+/-- Memory.v `Mem.setN_concat`. -/
+theorem setN_concat (bytes1 bytes2 : List Memval) (ofs : Int)
+    (c : ZMap.t Memval) :
+    setN (bytes1 ++ bytes2) ofs c =
+      setN bytes2 (ofs + bytes1.length) (setN bytes1 ofs c) := by
+  induction bytes1 generalizing ofs c with
+  | nil => simp [setN]
+  | cons a l ih =>
+    show setN (l ++ bytes2) (ofs + 1) (ZMap.set ofs a c) = _
+    rw [ih]
+    congr 1
+    simp only [List.length_cons]
+    push_cast
+    omega
+
+/-- Memory.v `Mem.storebytes_concat`. -/
+theorem storebytes_concat (m : Mem) (b : Block) (ofs : Int)
+    (bytes1 : List Memval) (m1 : Mem) (bytes2 : List Memval) (m2 : Mem)
+    (h1 : storebytes m b ofs bytes1 = some m1)
+    (h2 : storebytes m1 b (ofs + bytes1.length) bytes2 = some m2) :
+    storebytes m b ofs (bytes1 ++ bytes2) = some m2 := by
+  have r1 := storebytes_range_perm m b ofs bytes1 m1 h1
+  have r2 := storebytes_range_perm m1 b (ofs + bytes1.length) bytes2 m2 h2
+  have hr : range_perm m b ofs (ofs + (bytes1 ++ bytes2).length)
+      .Cur .Writable := by
+    intro o ho
+    simp only [List.length_append] at ho
+    by_cases hlt : o < ofs + bytes1.length
+    · exact r1 o (by push_cast at ho ⊢; omega)
+    · exact perm_storebytes_2 m b ofs bytes1 m1 h1 b o .Cur .Writable
+        (r2 o (by push_cast at ho ⊢; omega))
+  unfold storebytes at h1 h2 ⊢
+  rw [if_pos r1] at h1
+  rw [if_pos r2] at h2
+  rw [if_pos hr]
+  injection h1 with h1
+  injection h2 with h2
+  subst h1 h2
+  refine congrArg some (mkmem_ext ?_ rfl rfl)
+  rw [PMap.gss, setN_concat]
+  exact (PMap.set2 b _ _ m.mem_contents).symm
+
+/-- Memory.v `Mem.storebytes_split`. -/
+theorem storebytes_split (m : Mem) (b : Block) (ofs : Int)
+    (bytes1 bytes2 : List Memval) (m2 : Mem)
+    (h : storebytes m b ofs (bytes1 ++ bytes2) = some m2) :
+    ∃ m1, storebytes m b ofs bytes1 = some m1 ∧
+      storebytes m1 b (ofs + bytes1.length) bytes2 = some m2 := by
+  have hr := storebytes_range_perm m b ofs (bytes1 ++ bytes2) m2 h
+  obtain ⟨m1, ST1⟩ := range_perm_storebytes m b ofs bytes1
+    (fun o ho => hr o (by simp only [List.length_append]; push_cast at ho ⊢; omega))
+  obtain ⟨m2', ST2⟩ := range_perm_storebytes m1 b (ofs + bytes1.length) bytes2
+    (fun o ho => perm_storebytes_1 m b ofs bytes1 m1 ST1 b o .Cur .Writable
+      (hr o (by simp only [List.length_append]; push_cast at ho ⊢; omega)))
+  have heq : some m2 = some m2' :=
+    h.symm.trans (storebytes_concat m b ofs bytes1 m1 bytes2 m2' ST1 ST2)
+  injection heq with heq
+  exact ⟨m1, ST1, by rw [heq]; exact ST2⟩
+
+/-- Memory.v `Mem.store_int64_split` (32-bit targets only: vacuous on
+    x86-64, where `Archi.ptr64 = true` contradicts the hypothesis). -/
+theorem store_int64_split (m : Mem) (b : Block) (ofs : Int) (v : Val)
+    (m' : Mem) (_h : store .Mint64 m b ofs v = some m')
+    (hp : Archi.ptr64 = false) :
+    ∃ m1,
+      store .Mint32 m b ofs (if Archi.big_endian then Val.hiword v
+                             else Val.loword v) = some m1 ∧
+      store .Mint32 m1 b (ofs + 4) (if Archi.big_endian then Val.loword v
+                                    else Val.hiword v) = some m' :=
+  absurd hp (by decide)
+
+/-- Memory.v `Mem.storev_int64_split` (32-bit targets only: vacuous on
+    x86-64). -/
+theorem storev_int64_split (m : Mem) (a v : Val) (m' : Mem)
+    (_h : storev .Mint64 m a v = some m') (hp : Archi.ptr64 = false) :
+    ∃ m1,
+      storev .Mint32 m a (if Archi.big_endian then Val.hiword v
+                          else Val.loword v) = some m1 ∧
+      storev .Mint32 m1 (Val.add a (Vint (I32.repr 4)))
+        (if Archi.big_endian then Val.loword v
+         else Val.hiword v) = some m' :=
+  absurd hp (by decide)
+
+/-! ### Properties related to `alloc` -/
+
+section ALLOC
+
+variable (m1 : Mem) (lo hi : Int) (m2 : Mem) (b : Block)
+  (ALLOC : alloc m1 lo hi = (m2, b))
+
+include ALLOC
+
+/-- Memory.v `Mem.alloc_result`. -/
+theorem alloc_result : b = m1.nextblock := by
+  have h : b = (alloc m1 lo hi).2 := by rw [ALLOC]
+  exact h
+
+/-- Memory.v `Mem.nextblock_alloc`. -/
+theorem nextblock_alloc : m2.nextblock = m1.nextblock.succ := by
+  have h : m2 = (alloc m1 lo hi).1 := by rw [ALLOC]
+  exact congrArg Mem.nextblock h
+
+/-- Helper (Coq inlines the corresponding `injection ALLOC`): the access
+    map of the allocated memory. -/
+theorem alloc_access : m2.mem_access = PMap.set m1.nextblock
+    (fun ofs _ => if lo ≤ ofs ∧ ofs < hi then some .Freeable else none)
+    m1.mem_access := by
+  have h : m2 = (alloc m1 lo hi).1 := by rw [ALLOC]
+  exact congrArg Mem.mem_access h
+
+/-- Helper (Coq inlines the corresponding `injection ALLOC`): the
+    contents of the allocated memory. -/
+theorem alloc_contents : m2.mem_contents =
+    PMap.set m1.nextblock (ZMap.init .Undef) m1.mem_contents := by
+  have h : m2 = (alloc m1 lo hi).1 := by rw [ALLOC]
+  exact congrArg Mem.mem_contents h
+
+/-- Memory.v `Mem.valid_block_alloc`. -/
+theorem valid_block_alloc (b' : Block) (h : valid_block m1 b') :
+    valid_block m2 b' := by
+  unfold valid_block
+  rw [nextblock_alloc m1 lo hi m2 b ALLOC]
+  exact Pos.lt_trans_succ h
+
+/-- Memory.v `Mem.fresh_block_alloc`. -/
+theorem fresh_block_alloc : ¬ valid_block m1 b := by
+  unfold valid_block
+  rw [alloc_result m1 lo hi m2 b ALLOC]
+  exact Pos.lt_irrefl _
+
+/-- Memory.v `Mem.valid_new_block`. -/
+theorem valid_new_block : valid_block m2 b := by
+  unfold valid_block
+  rw [alloc_result m1 lo hi m2 b ALLOC, nextblock_alloc m1 lo hi m2 b ALLOC]
+  exact Pos.lt_succ _
+
+/-- Memory.v `Mem.valid_block_alloc_inv`. -/
+theorem valid_block_alloc_inv (b' : Block) (h : valid_block m2 b') :
+    b' = b ∨ valid_block m1 b' := by
+  unfold valid_block at h ⊢
+  rw [nextblock_alloc m1 lo hi m2 b ALLOC] at h
+  rw [alloc_result m1 lo hi m2 b ALLOC]
+  rcases Pos.lt_succ_inv h with h' | h'
+  · exact Or.inr h'
+  · exact Or.inl h'
+
+/-- Memory.v `Mem.perm_alloc_1`. -/
+theorem perm_alloc_1 (b' : Block) (ofs : Int) (k : PermKind)
+    (p : Permission) (h : perm m1 b' ofs k p) : perm m2 b' ofs k p := by
+  unfold perm
+  rw [alloc_access m1 lo hi m2 b ALLOC, PMap.gsspec]
+  by_cases hb : b' = m1.nextblock
+  · exfalso
+    unfold perm at h
+    rw [hb, m1.nextblock_noaccess m1.nextblock ofs k (Pos.lt_irrefl _)] at h
+    exact h
+  · rw [if_neg hb]
+    exact h
+
+/-- Memory.v `Mem.perm_alloc_2`. -/
+theorem perm_alloc_2 (ofs : Int) (k : PermKind)
+    (h : lo ≤ ofs ∧ ofs < hi) : perm m2 b ofs k .Freeable := by
+  unfold perm
+  rw [alloc_result m1 lo hi m2 b ALLOC,
+    alloc_access m1 lo hi m2 b ALLOC, PMap.gss]
+  simp only [if_pos h]
+  show perm_order .Freeable .Freeable
+  exact .perm_refl _
+
+/-- Memory.v `Mem.perm_alloc_inv`. -/
+theorem perm_alloc_inv (b' : Block) (ofs : Int) (k : PermKind)
+    (p : Permission) (h : perm m2 b' ofs k p) :
+    if b' = b then lo ≤ ofs ∧ ofs < hi else perm m1 b' ofs k p := by
+  unfold perm at h
+  rw [alloc_access m1 lo hi m2 b ALLOC, PMap.gsspec] at h
+  by_cases hb : b' = b
+  · rw [if_pos hb]
+    rw [alloc_result m1 lo hi m2 b ALLOC] at hb
+    rw [if_pos hb] at h
+    by_cases hc : lo ≤ ofs ∧ ofs < hi
+    · exact hc
+    · simp only [if_neg hc] at h
+      exact h.elim
+  · rw [if_neg hb]
+    rw [alloc_result m1 lo hi m2 b ALLOC] at hb
+    rw [if_neg hb] at h
+    exact h
+
+/-- Memory.v `Mem.perm_alloc_3`. -/
+theorem perm_alloc_3 (ofs : Int) (k : PermKind) (p : Permission)
+    (h : perm m2 b ofs k p) : lo ≤ ofs ∧ ofs < hi := by
+  have hinv := perm_alloc_inv m1 lo hi m2 b ALLOC b ofs k p h
+  rwa [if_pos rfl] at hinv
+
+/-- Memory.v `Mem.perm_alloc_4`. -/
+theorem perm_alloc_4 (b' : Block) (ofs : Int) (k : PermKind)
+    (p : Permission) (h : perm m2 b' ofs k p) (hne : b' ≠ b) :
+    perm m1 b' ofs k p := by
+  have hinv := perm_alloc_inv m1 lo hi m2 b ALLOC b' ofs k p h
+  rwa [if_neg hne] at hinv
+
+/-- Memory.v `Mem.valid_access_alloc_other`. -/
+theorem valid_access_alloc_other (chunk : MemoryChunk) (b' : Block)
+    (ofs : Int) (p : Permission) (h : valid_access m1 chunk b' ofs p) :
+    valid_access m2 chunk b' ofs p :=
+  ⟨fun o ho => perm_alloc_1 m1 lo hi m2 b ALLOC b' o .Cur p (h.1 o ho),
+   h.2⟩
+
+/-- Memory.v `Mem.valid_access_alloc_same`. -/
+theorem valid_access_alloc_same (chunk : MemoryChunk) (ofs : Int)
+    (h1 : lo ≤ ofs) (h2 : ofs + size_chunk chunk ≤ hi)
+    (h3 : align_chunk chunk ∣ ofs) :
+    valid_access m2 chunk b ofs .Freeable := by
+  refine ⟨fun o ho => ?_, h3⟩
+  exact perm_alloc_2 m1 lo hi m2 b ALLOC o .Cur ⟨by omega, by omega⟩
+
+/-- Memory.v `Mem.valid_access_alloc_inv`. -/
+theorem valid_access_alloc_inv (chunk : MemoryChunk) (b' : Block)
+    (ofs : Int) (p : Permission) (h : valid_access m2 chunk b' ofs p) :
+    if b' = b
+    then lo ≤ ofs ∧ ofs + size_chunk chunk ≤ hi ∧ align_chunk chunk ∣ ofs
+    else valid_access m1 chunk b' ofs p := by
+  obtain ⟨hr, ha⟩ := h
+  have hsz := size_chunk_pos chunk
+  by_cases hb : b' = b
+  · rw [if_pos hb]
+    have h1 := perm_alloc_3 m1 lo hi m2 b ALLOC ofs .Cur p
+      (hb ▸ hr ofs ⟨by omega, by omega⟩)
+    have h2 := perm_alloc_3 m1 lo hi m2 b ALLOC (ofs + size_chunk chunk - 1)
+      .Cur p (hb ▸ hr (ofs + size_chunk chunk - 1) ⟨by omega, by omega⟩)
+    exact ⟨by omega, by omega, ha⟩
+  · rw [if_neg hb]
+    exact ⟨fun o ho => perm_alloc_4 m1 lo hi m2 b ALLOC b' o .Cur p
+      (hr o ho) hb, ha⟩
+
+/-- Memory.v `Mem.load_alloc_unchanged`. -/
+theorem load_alloc_unchanged (chunk : MemoryChunk) (b' : Block)
+    (ofs : Int) (h : valid_block m1 b') :
+    load chunk m2 b' ofs = load chunk m1 b' ofs := by
+  unfold load
+  by_cases hv : valid_access m2 chunk b' ofs .Readable
+  · have hinv := valid_access_alloc_inv m1 lo hi m2 b ALLOC chunk b' ofs
+      .Readable hv
+    by_cases hb : b' = b
+    · exact absurd (hb ▸ h) (fresh_block_alloc m1 lo hi m2 b ALLOC)
+    · rw [if_neg hb] at hinv
+      rw [if_pos hv, if_pos hinv]
+      congr 2
+      rw [alloc_contents m1 lo hi m2 b ALLOC]
+      have hne : b' ≠ m1.nextblock := by
+        rw [← alloc_result m1 lo hi m2 b ALLOC]
+        exact hb
+      rw [PMap.gso _ _ _ _ hne]
+  · rw [if_neg hv,
+      if_neg (fun h2 => hv (valid_access_alloc_other m1 lo hi m2 b ALLOC
+        chunk b' ofs .Readable h2))]
+
+/-- Memory.v `Mem.load_alloc_other`. -/
+theorem load_alloc_other (chunk : MemoryChunk) (b' : Block) (ofs : Int)
+    (v : Val) (h : load chunk m1 b' ofs = some v) :
+    load chunk m2 b' ofs = some v := by
+  rw [← h]
+  have hva := load_valid_access m1 chunk b' ofs v h
+  exact load_alloc_unchanged m1 lo hi m2 b ALLOC chunk b' ofs
+    (valid_access_valid_block m1 chunk b' ofs
+      (valid_access_implies m1 chunk b' ofs .Readable .Nonempty hva
+        (.perm_any_N _)))
+
+/-- Memory.v `Mem.load_alloc_same`. -/
+theorem load_alloc_same (chunk : MemoryChunk) (ofs : Int) (v : Val)
+    (h : load chunk m2 b ofs = some v) : v = Vundef := by
+  have hres := load_result chunk m2 b ofs v h
+  rw [alloc_contents m1 lo hi m2 b ALLOC,
+    alloc_result m1 lo hi m2 b ALLOC, PMap.gss] at hres
+  obtain ⟨n, hn⟩ := size_chunk_nat_pos chunk
+  rw [hn] at hres
+  rw [hres,
+    show getN (n + 1) ofs (ZMap.init Memval.Undef) =
+      Memval.Undef :: getN n (ofs + 1) (ZMap.init Memval.Undef) from rfl]
+  exact decode_val_undef _ chunk
+
+/-- Memory.v `Mem.load_alloc_same'`. -/
+theorem load_alloc_same' (chunk : MemoryChunk) (ofs : Int)
+    (h1 : lo ≤ ofs) (h2 : ofs + size_chunk chunk ≤ hi)
+    (h3 : align_chunk chunk ∣ ofs) :
+    load chunk m2 b ofs = some Vundef := by
+  have hva : valid_access m2 chunk b ofs .Readable := by
+    refine ⟨fun o ho => ?_, h3⟩
+    exact perm_implies m2 b o .Cur .Freeable .Readable
+      (perm_alloc_2 m1 lo hi m2 b ALLOC o .Cur ⟨by omega, by omega⟩)
+      (.perm_F_any _)
+  obtain ⟨v, hv⟩ := valid_access_load m2 chunk b ofs hva
+  rw [hv, load_alloc_same m1 lo hi m2 b ALLOC chunk ofs v hv]
+
+/-- Memory.v `Mem.loadbytes_alloc_unchanged`. -/
+theorem loadbytes_alloc_unchanged (b' : Block) (ofs n : Int)
+    (h : valid_block m1 b') :
+    loadbytes m2 b' ofs n = loadbytes m1 b' ofs n := by
+  unfold loadbytes
+  by_cases hr : range_perm m1 b' ofs (ofs + n) .Cur .Readable
+  · have hr2 : range_perm m2 b' ofs (ofs + n) .Cur .Readable :=
+      fun o ho => perm_alloc_1 m1 lo hi m2 b ALLOC b' o .Cur .Readable
+        (hr o ho)
+    rw [if_pos hr, if_pos hr2]
+    congr 1
+    rw [alloc_contents m1 lo hi m2 b ALLOC]
+    have hne : b' ≠ m1.nextblock := fun he =>
+      absurd (he ▸ h) (Pos.lt_irrefl _)
+    rw [PMap.gso _ _ _ _ hne]
+  · have hnr : ¬ range_perm m2 b' ofs (ofs + n) .Cur .Readable :=
+      fun h2 => hr (fun o ho =>
+        perm_alloc_4 m1 lo hi m2 b ALLOC b' o .Cur .Readable (h2 o ho)
+          (fun he => (fresh_block_alloc m1 lo hi m2 b ALLOC) (he ▸ h)))
+    rw [if_neg hr, if_neg hnr]
+
+/-- Memory.v `Mem.loadbytes_alloc_same`. -/
+theorem loadbytes_alloc_same (n ofs : Int) (bytes : List Memval)
+    (byte : Memval) (h : loadbytes m2 b ofs n = some bytes)
+    (hin : byte ∈ bytes) : byte = .Undef := by
+  have hr := loadbytes_range_perm m2 b ofs n bytes h
+  unfold loadbytes at h
+  rw [if_pos hr] at h
+  injection h with h
+  subst h
+  rw [alloc_contents m1 lo hi m2 b ALLOC,
+    alloc_result m1 lo hi m2 b ALLOC, PMap.gss] at hin
+  generalize n.toNat = k at hin
+  clear hr
+  revert hin
+  induction k generalizing ofs with
+  | zero => intro hin; exact absurd hin (by simp [getN])
+  | succ k ih =>
+    intro hin
+    rw [show getN (k + 1) ofs (ZMap.init Memval.Undef) =
+      Memval.Undef :: getN k (ofs + 1) (ZMap.init Memval.Undef) from
+      rfl] at hin
+    rcases List.mem_cons.mp hin with h' | h'
+    · exact h'
+    · exact ih (ofs + 1) h'
+
+end ALLOC
+
+/-! ### Properties related to `free` -/
+
+/-- Memory.v `Mem.range_perm_free` (stated with `∃` rather than a `sig`
+    type). -/
+theorem range_perm_free (m1 : Mem) (b : Block) (lo hi : Int)
+    (h : range_perm m1 b lo hi .Cur .Freeable) :
+    ∃ m2, free m1 b lo hi = some m2 :=
+  ⟨_, by unfold free; rw [if_pos h]⟩
+
+section FREE
+
+variable (m1 : Mem) (bf : Block) (lo hi : Int) (m2 : Mem)
+  (FREE : free m1 bf lo hi = some m2)
+
+include FREE
+
+/-- Memory.v `Mem.free_range_perm`. -/
+theorem free_range_perm : range_perm m1 bf lo hi .Cur .Freeable := by
+  by_cases hr : range_perm m1 bf lo hi .Cur .Freeable
+  · exact hr
+  · unfold free at FREE
+    rw [if_neg hr] at FREE
+    exact nomatch FREE
+
+/-- Memory.v `Mem.free_result`. -/
+theorem free_result : m2 = unchecked_free m1 bf lo hi := by
+  unfold free at FREE
+  rw [if_pos (free_range_perm m1 bf lo hi m2 FREE)] at FREE
+  injection FREE with h
+  exact h.symm
+
+/-- Helper (Coq works with `free_result` directly): the access map of
+    the freed memory. -/
+theorem free_access : m2.mem_access = PMap.set bf
+    (fun ofs k => if lo ≤ ofs ∧ ofs < hi then none
+                  else PMap.get bf m1.mem_access ofs k)
+    m1.mem_access :=
+  congrArg Mem.mem_access (free_result m1 bf lo hi m2 FREE)
+
+/-- Helper: the contents of the freed memory. -/
+theorem free_contents : m2.mem_contents = m1.mem_contents := by
+  have h := congrArg Mem.mem_contents (free_result m1 bf lo hi m2 FREE)
+  exact h
+
+/-- Memory.v `Mem.nextblock_free`. -/
+theorem nextblock_free : m2.nextblock = m1.nextblock := by
+  have h := congrArg Mem.nextblock (free_result m1 bf lo hi m2 FREE)
+  exact h
+
+/-- Memory.v `Mem.valid_block_free_1`. -/
+theorem valid_block_free_1 (b : Block) (h : valid_block m1 b) :
+    valid_block m2 b := by
+  unfold valid_block
+  rw [nextblock_free m1 bf lo hi m2 FREE]
+  exact h
+
+/-- Memory.v `Mem.valid_block_free_2`. -/
+theorem valid_block_free_2 (b : Block) (h : valid_block m2 b) :
+    valid_block m1 b := by
+  unfold valid_block at h
+  rw [nextblock_free m1 bf lo hi m2 FREE] at h
+  exact h
+
+/-- Memory.v `Mem.perm_free_1`. -/
+theorem perm_free_1 (b : Block) (ofs : Int) (k : PermKind)
+    (p : Permission) (hcond : b ≠ bf ∨ ofs < lo ∨ hi ≤ ofs)
+    (h : perm m1 b ofs k p) : perm m2 b ofs k p := by
+  unfold perm
+  rw [free_access m1 bf lo hi m2 FREE, PMap.gsspec]
+  by_cases hb : b = bf
+  · rw [if_pos hb]
+    have hc : ¬ (lo ≤ ofs ∧ ofs < hi) := by
+      rcases hcond with h' | h' | h'
+      · exact absurd hb h'
+      · omega
+      · omega
+    simp only [if_neg hc]
+    rw [← hb]
+    exact h
+  · rw [if_neg hb]
+    exact h
+
+/-- Memory.v `Mem.perm_free_2`. -/
+theorem perm_free_2 (ofs : Int) (k : PermKind) (p : Permission)
+    (h : lo ≤ ofs ∧ ofs < hi) : ¬ perm m2 bf ofs k p := by
+  intro hp
+  unfold perm at hp
+  rw [free_access m1 bf lo hi m2 FREE, PMap.gss] at hp
+  simp only [if_pos h] at hp
+  exact hp
+
+/-- Memory.v `Mem.perm_free_3`. -/
+theorem perm_free_3 (b : Block) (ofs : Int) (k : PermKind)
+    (p : Permission) (h : perm m2 b ofs k p) : perm m1 b ofs k p := by
+  unfold perm at h ⊢
+  rw [free_access m1 bf lo hi m2 FREE, PMap.gsspec] at h
+  by_cases hb : b = bf
+  · rw [if_pos hb] at h
+    by_cases hc : lo ≤ ofs ∧ ofs < hi
+    · simp only [if_pos hc] at h
+      exact h.elim
+    · simp only [if_neg hc] at h
+      rw [hb]
+      exact h
+  · rw [if_neg hb] at h
+    exact h
+
+/-- Memory.v `Mem.perm_free_inv`. -/
+theorem perm_free_inv (b : Block) (ofs : Int) (k : PermKind)
+    (p : Permission) (h : perm m1 b ofs k p) :
+    (b = bf ∧ lo ≤ ofs ∧ ofs < hi) ∨ perm m2 b ofs k p := by
+  unfold perm
+  rw [free_access m1 bf lo hi m2 FREE, PMap.gsspec]
+  by_cases hb : b = bf
+  · by_cases hc : lo ≤ ofs ∧ ofs < hi
+    · exact Or.inl ⟨hb, hc⟩
+    · rw [if_pos hb]
+      simp only [if_neg hc]
+      rw [← hb]
+      exact Or.inr h
+  · rw [if_neg hb]
+    exact Or.inr h
+
+/-- Memory.v `Mem.valid_access_free_1`. -/
+theorem valid_access_free_1 (chunk : MemoryChunk) (b : Block) (ofs : Int)
+    (p : Permission) (h : valid_access m1 chunk b ofs p)
+    (hcond : b ≠ bf ∨ lo ≥ hi ∨ ofs + size_chunk chunk ≤ lo ∨ hi ≤ ofs) :
+    valid_access m2 chunk b ofs p := by
+  obtain ⟨hr, ha⟩ := h
+  refine ⟨fun o ho => perm_free_1 m1 bf lo hi m2 FREE b o .Cur p ?_
+    (hr o ho), ha⟩
+  rcases hcond with h' | h' | h' | h'
+  · exact Or.inl h'
+  · right; omega
+  · right; omega
+  · right; omega
+
+/-- Memory.v `Mem.valid_access_free_2`. -/
+theorem valid_access_free_2 (chunk : MemoryChunk) (ofs : Int)
+    (p : Permission) (h1 : lo < hi) (h2 : ofs + size_chunk chunk > lo)
+    (h3 : ofs < hi) : ¬ valid_access m2 chunk bf ofs p := by
+  intro hv
+  obtain ⟨hr, _⟩ := hv
+  have hsz := size_chunk_pos chunk
+  by_cases hlt : ofs < lo
+  · exact perm_free_2 m1 bf lo hi m2 FREE lo .Cur p ⟨by omega, by omega⟩
+      (hr lo ⟨by omega, by omega⟩)
+  · exact perm_free_2 m1 bf lo hi m2 FREE ofs .Cur p ⟨by omega, by omega⟩
+      (hr ofs ⟨by omega, by omega⟩)
+
+/-- Memory.v `Mem.valid_access_free_inv_1`. -/
+theorem valid_access_free_inv_1 (chunk : MemoryChunk) (b : Block)
+    (ofs : Int) (p : Permission) (h : valid_access m2 chunk b ofs p) :
+    valid_access m1 chunk b ofs p :=
+  ⟨fun o ho => perm_free_3 m1 bf lo hi m2 FREE b o .Cur p (h.1 o ho),
+   h.2⟩
+
+/-- Memory.v `Mem.valid_access_free_inv_2`. -/
+theorem valid_access_free_inv_2 (chunk : MemoryChunk) (ofs : Int)
+    (p : Permission) (h : valid_access m2 chunk bf ofs p) :
+    lo ≥ hi ∨ ofs + size_chunk chunk ≤ lo ∨ hi ≤ ofs := by
+  by_cases h1 : lo < hi
+  · by_cases h2 : ofs + size_chunk chunk ≤ lo
+    · exact Or.inr (Or.inl h2)
+    · by_cases h3 : hi ≤ ofs
+      · exact Or.inr (Or.inr h3)
+      · exact absurd h (valid_access_free_2 m1 bf lo hi m2 FREE chunk ofs p
+          h1 (by omega) (by omega))
+  · exact Or.inl (by omega)
+
+/-- Memory.v `Mem.load_free`. -/
+theorem load_free (chunk : MemoryChunk) (b : Block) (ofs : Int)
+    (hcond : b ≠ bf ∨ lo ≥ hi ∨ ofs + size_chunk chunk ≤ lo ∨ hi ≤ ofs) :
+    load chunk m2 b ofs = load chunk m1 b ofs := by
+  unfold load
+  by_cases hv : valid_access m2 chunk b ofs .Readable
+  · rw [if_pos hv,
+      if_pos (valid_access_free_inv_1 m1 bf lo hi m2 FREE chunk b ofs
+        .Readable hv)]
+    rw [free_contents m1 bf lo hi m2 FREE]
+  · rw [if_neg hv,
+      if_neg (fun h2 => hv (valid_access_free_1 m1 bf lo hi m2 FREE chunk b
+        ofs .Readable h2 hcond))]
+
+/-- Memory.v `Mem.load_free_2`. -/
+theorem load_free_2 (chunk : MemoryChunk) (b : Block) (ofs : Int)
+    (v : Val) (h : load chunk m2 b ofs = some v) :
+    load chunk m1 b ofs = some v := by
+  have hva := valid_access_free_inv_1 m1 bf lo hi m2 FREE chunk b ofs
+    .Readable (load_valid_access m2 chunk b ofs v h)
+  unfold load
+  rw [if_pos hva, load_result chunk m2 b ofs v h,
+    free_contents m1 bf lo hi m2 FREE]
+
+/-- Memory.v `Mem.loadbytes_free`. -/
+theorem loadbytes_free (b : Block) (ofs n : Int)
+    (hcond : b ≠ bf ∨ lo ≥ hi ∨ ofs + n ≤ lo ∨ hi ≤ ofs) :
+    loadbytes m2 b ofs n = loadbytes m1 b ofs n := by
+  unfold loadbytes
+  by_cases hr : range_perm m2 b ofs (ofs + n) .Cur .Readable
+  · have hr1 : range_perm m1 b ofs (ofs + n) .Cur .Readable :=
+      fun o ho => perm_free_3 m1 bf lo hi m2 FREE b o .Cur .Readable
+        (hr o ho)
+    rw [if_pos hr, if_pos hr1]
+    rw [free_contents m1 bf lo hi m2 FREE]
+  · have hnr : ¬ range_perm m1 b ofs (ofs + n) .Cur .Readable := fun h2 =>
+      hr (fun o ho => perm_free_1 m1 bf lo hi m2 FREE b o .Cur .Readable
+        (by rcases hcond with h' | h' | h' | h'
+            · exact Or.inl h'
+            · right; omega
+            · right; omega
+            · right; omega)
+        (h2 o ho))
+    rw [if_neg hr, if_neg hnr]
+
+/-- Memory.v `Mem.loadbytes_free_2`. -/
+theorem loadbytes_free_2 (b : Block) (ofs n : Int) (bytes : List Memval)
+    (h : loadbytes m2 b ofs n = some bytes) :
+    loadbytes m1 b ofs n = some bytes := by
+  have hr := loadbytes_range_perm m2 b ofs n bytes h
+  have hr1 : range_perm m1 b ofs (ofs + n) .Cur .Readable :=
+    fun o ho => perm_free_3 m1 bf lo hi m2 FREE b o .Cur .Readable
+      (hr o ho)
+  unfold loadbytes at h ⊢
+  rw [if_pos hr] at h
+  rw [if_pos hr1, ← free_contents m1 bf lo hi m2 FREE]
+  exact h
+
+end FREE
+
+/-! ### Properties related to `drop_perm` -/
+
+/-- Memory.v `Mem.range_perm_drop_1`. -/
+theorem range_perm_drop_1 (m : Mem) (b : Block) (lo hi : Int)
+    (p : Permission) (m' : Mem) (h : drop_perm m b lo hi p = some m') :
+    range_perm m b lo hi .Cur .Freeable := by
+  by_cases hr : range_perm m b lo hi .Cur .Freeable
+  · exact hr
+  · unfold drop_perm at h
+    rw [dif_neg hr] at h
+    exact nomatch h
+
+/-- Memory.v `Mem.range_perm_drop_2` (stated with `∃` rather than a
+    `sig` type). -/
+theorem range_perm_drop_2 (m : Mem) (b : Block) (lo hi : Int)
+    (p : Permission) (h : range_perm m b lo hi .Cur .Freeable) :
+    ∃ m', drop_perm m b lo hi p = some m' :=
+  ⟨_, by unfold drop_perm; rw [dif_pos h]⟩
+
+section DROP
+
+variable (m : Mem) (b : Block) (lo hi : Int) (p : Permission) (m' : Mem)
+  (DROP : drop_perm m b lo hi p = some m')
+
+include DROP
+
+/-- Helper (Coq inlines the corresponding `inv DROP`): the access map
+    after `drop_perm`. -/
+theorem drop_access : m'.mem_access = PMap.set b
+    (fun ofs k => if lo ≤ ofs ∧ ofs < hi then some p
+                  else PMap.get b m.mem_access ofs k)
+    m.mem_access := by
+  have hr := range_perm_drop_1 m b lo hi p m' DROP
+  unfold drop_perm at DROP
+  rw [dif_pos hr] at DROP
+  injection DROP with h
+  rw [← h]
+
+/-- Helper: the contents after `drop_perm`. -/
+theorem drop_contents : m'.mem_contents = m.mem_contents := by
+  have hr := range_perm_drop_1 m b lo hi p m' DROP
+  unfold drop_perm at DROP
+  rw [dif_pos hr] at DROP
+  injection DROP with h
+  rw [← h]
+
+/-- Memory.v `Mem.nextblock_drop`. -/
+theorem nextblock_drop : m'.nextblock = m.nextblock := by
+  have hr := range_perm_drop_1 m b lo hi p m' DROP
+  unfold drop_perm at DROP
+  rw [dif_pos hr] at DROP
+  injection DROP with h
+  rw [← h]
+
+/-- Memory.v `Mem.drop_perm_valid_block_1`. -/
+theorem drop_perm_valid_block_1 (b' : Block) (h : valid_block m b') :
+    valid_block m' b' := by
+  unfold valid_block
+  rw [nextblock_drop m b lo hi p m' DROP]
+  exact h
+
+/-- Memory.v `Mem.drop_perm_valid_block_2`. -/
+theorem drop_perm_valid_block_2 (b' : Block) (h : valid_block m' b') :
+    valid_block m b' := by
+  unfold valid_block at h
+  rw [nextblock_drop m b lo hi p m' DROP] at h
+  exact h
+
+/-- Memory.v `Mem.perm_drop_1`. -/
+theorem perm_drop_1 (ofs : Int) (k : PermKind)
+    (h : lo ≤ ofs ∧ ofs < hi) : perm m' b ofs k p := by
+  unfold perm
+  rw [drop_access m b lo hi p m' DROP, PMap.gss]
+  simp only [if_pos h]
+  show perm_order p p
+  exact .perm_refl _
+
+/-- Memory.v `Mem.perm_drop_2`. -/
+theorem perm_drop_2 (ofs : Int) (k : PermKind) (p' : Permission)
+    (h : lo ≤ ofs ∧ ofs < hi) (hp : perm m' b ofs k p') :
+    perm_order p p' := by
+  unfold perm at hp
+  rw [drop_access m b lo hi p m' DROP, PMap.gss] at hp
+  simp only [if_pos h] at hp
+  exact hp
+
+/-- Memory.v `Mem.perm_drop_3`. -/
+theorem perm_drop_3 (b' : Block) (ofs : Int) (k : PermKind)
+    (p' : Permission) (hcond : b' ≠ b ∨ ofs < lo ∨ hi ≤ ofs)
+    (h : perm m b' ofs k p') : perm m' b' ofs k p' := by
+  unfold perm
+  rw [drop_access m b lo hi p m' DROP, PMap.gsspec]
+  by_cases hb : b' = b
+  · rw [if_pos hb]
+    have hc : ¬ (lo ≤ ofs ∧ ofs < hi) := by
+      rcases hcond with h' | h' | h'
+      · exact absurd hb h'
+      · omega
+      · omega
+    simp only [if_neg hc]
+    rw [← hb]
+    exact h
+  · rw [if_neg hb]
+    exact h
+
+/-- Memory.v `Mem.perm_drop_4`. -/
+theorem perm_drop_4 (b' : Block) (ofs : Int) (k : PermKind)
+    (p' : Permission) (h : perm m' b' ofs k p') : perm m b' ofs k p' := by
+  have hr := range_perm_drop_1 m b lo hi p m' DROP
+  unfold perm at h
+  rw [drop_access m b lo hi p m' DROP, PMap.gsspec] at h
+  by_cases hb : b' = b
+  · rw [if_pos hb] at h
+    by_cases hc : lo ≤ ofs ∧ ofs < hi
+    · simp only [if_pos hc] at h
+      have hmax : perm m b ofs k .Freeable :=
+        perm_cur m b ofs k .Freeable (hr ofs hc)
+      rw [hb]
+      exact perm_implies m b ofs k p p'
+        (perm_implies m b ofs k .Freeable p hmax (.perm_F_any p)) h
+    · simp only [if_neg hc] at h
+      rw [hb]
+      exact h
+  · rw [if_neg hb] at h
+    exact h
+
+/-- Memory.v `Mem.valid_access_drop_1`. -/
+theorem valid_access_drop_1 (chunk : MemoryChunk) (b' : Block)
+    (ofs : Int) (p' : Permission)
+    (hcond : b' ≠ b ∨ ofs + size_chunk chunk ≤ lo ∨ hi ≤ ofs ∨
+      perm_order p p')
+    (h : valid_access m chunk b' ofs p') :
+    valid_access m' chunk b' ofs p' := by
+  obtain ⟨hr, ha⟩ := h
+  refine ⟨fun o ho => ?_, ha⟩
+  by_cases hb : b' = b
+  · by_cases hlt : o < lo
+    · exact perm_drop_3 m b lo hi p m' DROP b' o .Cur p'
+        (Or.inr (Or.inl hlt)) (hr o ho)
+    · by_cases hge : hi ≤ o
+      · exact perm_drop_3 m b lo hi p m' DROP b' o .Cur p'
+          (Or.inr (Or.inr hge)) (hr o ho)
+      · have hpp : perm_order p p' := by
+          rcases hcond with h' | h' | h' | h'
+          · exact absurd hb h'
+          · exact False.elim (by omega)
+          · exact False.elim (by omega)
+          · exact h'
+        exact perm_implies m' b' o .Cur p p'
+          (by rw [hb]
+              exact perm_drop_1 m b lo hi p m' DROP o .Cur
+                ⟨by omega, by omega⟩)
+          hpp
+  · exact perm_drop_3 m b lo hi p m' DROP b' o .Cur p' (Or.inl hb)
+      (hr o ho)
+
+/-- Memory.v `Mem.valid_access_drop_2`. -/
+theorem valid_access_drop_2 (chunk : MemoryChunk) (b' : Block)
+    (ofs : Int) (p' : Permission) (h : valid_access m' chunk b' ofs p') :
+    valid_access m chunk b' ofs p' :=
+  ⟨fun o ho => perm_drop_4 m b lo hi p m' DROP b' o .Cur p' (h.1 o ho),
+   h.2⟩
+
+/-- Memory.v `Mem.load_drop`. -/
+theorem load_drop (chunk : MemoryChunk) (b' : Block) (ofs : Int)
+    (hcond : b' ≠ b ∨ ofs + size_chunk chunk ≤ lo ∨ hi ≤ ofs ∨
+      perm_order p .Readable) :
+    load chunk m' b' ofs = load chunk m b' ofs := by
+  unfold load
+  by_cases hv : valid_access m chunk b' ofs .Readable
+  · rw [if_pos hv,
+      if_pos (valid_access_drop_1 m b lo hi p m' DROP chunk b' ofs
+        .Readable hcond hv)]
+    rw [drop_contents m b lo hi p m' DROP]
+  · rw [if_neg hv,
+      if_neg (fun h2 => hv (valid_access_drop_2 m b lo hi p m' DROP chunk
+        b' ofs .Readable h2))]
+
+/-- Memory.v `Mem.loadbytes_drop`. -/
+theorem loadbytes_drop (b' : Block) (ofs n : Int)
+    (hcond : b' ≠ b ∨ ofs + n ≤ lo ∨ hi ≤ ofs ∨ perm_order p .Readable) :
+    loadbytes m' b' ofs n = loadbytes m b' ofs n := by
+  unfold loadbytes
+  by_cases hr : range_perm m b' ofs (ofs + n) .Cur .Readable
+  · have hr2 : range_perm m' b' ofs (ofs + n) .Cur .Readable := by
+      intro o ho
+      by_cases hb : b' = b
+      · by_cases hlt : o < lo
+        · exact perm_drop_3 m b lo hi p m' DROP b' o .Cur .Readable
+            (Or.inr (Or.inl hlt)) (hr o ho)
+        · by_cases hge : hi ≤ o
+          · exact perm_drop_3 m b lo hi p m' DROP b' o .Cur .Readable
+              (Or.inr (Or.inr hge)) (hr o ho)
+          · have hpp : perm_order p .Readable := by
+              rcases hcond with h' | h' | h' | h'
+              · exact absurd hb h'
+              · exact False.elim (by omega)
+              · exact False.elim (by omega)
+              · exact h'
+            exact perm_implies m' b' o .Cur p .Readable
+              (by rw [hb]
+                  exact perm_drop_1 m b lo hi p m' DROP o .Cur
+                    ⟨by omega, by omega⟩)
+              hpp
+      · exact perm_drop_3 m b lo hi p m' DROP b' o .Cur .Readable
+          (Or.inl hb) (hr o ho)
+    rw [if_pos hr, if_pos hr2, drop_contents m b lo hi p m' DROP]
+  · have hnr : ¬ range_perm m' b' ofs (ofs + n) .Cur .Readable :=
+      fun h2 => hr (fun o ho =>
+        perm_drop_4 m b lo hi p m' DROP b' o .Cur .Readable (h2 o ho))
+    rw [if_neg hr, if_neg hnr]
+
+end DROP
 
 end Mem
 

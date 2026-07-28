@@ -155,9 +155,8 @@ theorem length_solve_rec :
     have B := length_move hmv
     simp only [List.length_cons]
     cases ch <;> cases ch0 <;> cases ch' <;>
-      simp only [Bool.or_self, Bool.or_true, Bool.or_false, Bool.true_or,
-        Bool.false_or, Bool.not_true, Bool.not_false, Bool.and_true,
-        Bool.and_false, Bool.true_and, Bool.false_and, reduceIte] at A B ⊢ <;>
+      simp only [Bool.or_self, Bool.or_true, Bool.or_false, Bool.not_true,
+        Bool.not_false, Bool.and_true, Bool.and_false, reduceIte] at A B ⊢ <;>
       omega
 
 /-- `UniSolver.weight_typenv`. -/
@@ -169,13 +168,13 @@ def weight_typenv (e : Typenv T) : Nat := e.te_equ.length
     weight_typenv e}`): iterate `solve_rec` until a fixpoint is
     reached. -/
 def solve_constraints (e : Typenv T) : Res (Typenv T) :=
-  match h : solve_rec ⟨e.te_typ, []⟩ false e.te_equ with
+  match _hsr : solve_rec ⟨e.te_typ, []⟩ false e.te_equ with
   | .ok (_, false) => .ok e      -- no more changes, fixpoint reached
   | .ok (e', true) => solve_constraints e'  -- one more iteration
   | .error m => .error m
 termination_by weight_typenv e
 decreasing_by
-  have A := length_solve_rec e.te_equ ⟨e.te_typ, []⟩ false e' true h
+  have A := length_solve_rec e.te_equ ⟨e.te_typ, []⟩ false e' true _hsr
   simp only [List.length_nil, Bool.not_false, Bool.and_true, if_true] at A
   simp only [weight_typenv]
   omega
@@ -201,6 +200,7 @@ def satisf (te : Typassign T) (e : Typenv T) : Prop :=
   (∀ x ty, PTree.get x e.te_typ = some ty → te x = ty) ∧
   (∀ x y, (x, y) ∈ e.te_equ → te x = te y)
 
+omit [DecidableEq T] in
 /-- `UniSolver.satisf_initial`. -/
 theorem satisf_initial (te : Typassign T) : satisf te (initial (T := T)) := by
   refine ⟨fun x ty h => ?_, fun x y h => ?_⟩
@@ -482,7 +482,7 @@ theorem solve_rec_false [Inhabited T] {r1 r2 : Pos} :
     intro e ch e' h
     simp only [solve_rec] at h
     injection h with h; injection h with _ h2
-    exact ⟨h2.symm, fun hin => nomatch hin⟩
+    exact ⟨h2, fun hin => nomatch hin⟩
   | cons c q' ih =>
     obtain ⟨r3, r4⟩ := c
     intro e ch e' h
@@ -646,8 +646,7 @@ theorem move_complete {te : Typassign T} {e : Typenv T} {r1 r2 : Pos}
         have hty : ty1 = ty2 := by
           rw [← P r1 ty1 h1, ← P r2 ty2 h2, heq]
         subst hty
-        rw [if_pos rfl]
-        exact ⟨false, e, rfl, P, Q⟩
+        exact ⟨false, e, by simp, P, Q⟩
 
 /-- `UniSolver.solve_rec_complete`. -/
 theorem solve_rec_complete {te : Typassign T} :
@@ -706,6 +705,7 @@ theorem solve_complete [Inhabited T] {te : Typassign T} {e : Typenv T}
   refine ⟨makeassign e', ?_⟩
   unfold solve
   rw [hsc]
+  rfl
 
 end UniSolver
 

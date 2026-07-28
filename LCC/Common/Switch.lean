@@ -411,7 +411,7 @@ theorem validate_jumptable_correct (modulus_pos : modulus > 0)
     (cases : ZNMap) (tbl : List Nat) (ofs v sz : Int)
     (h : validate_jumptable cases tbl ofs = true)
     (h0 : (v - ofs) % modulus < sz)
-    (h1 : 0 ≤ sz) (h2 : 0 ≤ ofs) (h3 : ofs + sz ≤ modulus)
+    (_h1 : 0 ≤ sz) (h2 : 0 ≤ ofs) (h3 : ofs + sz ≤ modulus)
     (h4 : 0 ≤ v) (h5 : v < modulus)
     (h6 : sz ≤ list_length_z tbl) :
     list_nth_z tbl ((v - ofs) % modulus) = some (ZNMap.get v cases) := by
