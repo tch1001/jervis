@@ -60,15 +60,35 @@ IEEE-754 arithmetic all modes; Tests.lean = 75 passing #guards; correctness
 proofs = stage 3 TODO), Lib/Floats (add/sub/mul/div/fma/sqrt, conversions,
 x86 NaN policy).
 
-**Wave 4 in flight** (5 agents):
-1. Common/Memory.lean — memory model defs + as much of load/store/alloc/free
-   theory as fits (continuation expected in wave 5)
-2. Lib/Integers.lean ext: fold in Values.lean's I32/I64 gap-fills properly +
-   add_carry/sub_overflow/negative/shr_carry/shrx (+64-bit), mods_divs, etc.
-3. Common/Values.lean ext: float ops now unblocked (Float.add etc. exist);
-   integer-blocked lemmas (polls agent 2); deletes gap-fill section
-4. Flocq Bits round-trip proofs; then discharge Memdata's 2 hypotheses
-5. Common/Switch.v + Common/Unityping.v + lib/UnionFind.v
+**WAVE 4 INTERRUPTED — monthly spend limit hit 2026-07-28 ~10:35.**
+State secured; RESUME NOTES (next session: restart these as fresh agents with
+the boilerplate; the checkpoint commit `ca19e08` holds all partial work):
+
+1. Common/Memory.lean — EXISTS, RED, import parked (commented out) in
+   LCC.lean. Agent died at "add import + build" step, so the file is
+   written but never survived a build iteration. Known issue: its
+   load_store_similar/load_store_same (~lines 1171-1220) call
+   decode_encode_val_general with hf64/hf32 args that NO LONGER EXIST
+   (signature became hypothesis-free) — drop those args. Then iterate to
+   green, re-enable the import. Original task: wave-4 agent-1 spec (defs +
+   ZMap + ops + load/store theory; stop before extends/inject).
+2. Lib/Integers.lean ext — agent died mid-write leaving broken edits;
+   working tree was RESTORED to the wave-3 green version (partial work
+   preserved only in commit ca19e08: `git show ca19e08:LCC/Lib/Integers.lean`).
+   Restart from the wave-4 agent-2 spec (absorb Values gap-fills +
+   add_carry/sub_overflow/negative/shr_carry/shrx/mods_divs/pow2/translate_cmpu).
+3. Common/Values.lean — phase 1 (float ops) LANDED GREEN (16 conversions,
+   addf-family, floatofwords, Float.from_words gap-fill in Floats.lean).
+   Phase 2 (delete gap-fill section, integer-blocked lemmas) never ran —
+   folds into the restarted agent-2/3 pair (same polling scheme).
+4. Flocq Bits round-trips — COMPLETE and green (both round-trips, decoder
+   restructured to FF2B+proof, Float.of_to_bits/to_of_bits, Memdata
+   hypotheses discharged). Nothing to resume. docs/progress/FlocqBits.md.
+5. Switch/Unityping/UnionFind — Switch.lean + Unityping.lean EXIST (agent
+   died "fixing length_solve_rec's two failing cases" in Unityping);
+   UnionFind.lean was never created. Neither is imported by LCC.lean, so
+   root build is unaffected. Check each: build, fix or finish per the
+   wave-4 agent-5 spec.
 
 Wave 5–6: **Globalenvs.v** (needs Memory), **Events.v** (needs Memory, Values,
 Globalenvs), **Smallstep.v** (needs Events; the simulation framework —
