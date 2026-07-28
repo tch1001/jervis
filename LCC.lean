@@ -19,3 +19,5 @@ import LCC.Lib.UnionFind
 import LCC.Common.Switch
 import LCC.Common.Unityping
 import LCC.Backend.Registers
+import LCC.Lib.BoolEqual
+import LCC.Lib.Decidableplus
