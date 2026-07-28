@@ -18,3 +18,4 @@ import LCC.Lib.Floats
 import LCC.Lib.UnionFind
 import LCC.Common.Switch
 import LCC.Common.Unityping
+import LCC.Backend.Registers
