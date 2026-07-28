@@ -1,0 +1,6 @@
+name = "LCC"
+version = "0.1.0"
+defaultTargets = ["LCC"]
+
+[[lean_lib]]
+name = "LCC"

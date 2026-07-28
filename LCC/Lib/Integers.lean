@@ -1,0 +1,1767 @@
+/-
+  LCC — Lean C Compiler
+  Port of CompCert `lib/Integers.v`, first slice: the core of the `Make`
+  functor (machine integers modulo 2^N), instantiated at wordsize 32.
+
+  Representation decision: CompCert represents an N-bit machine integer as
+  `{ intval : Z // -1 < intval < modulus }` with all operations defined via
+  `repr`/`unsigned` and modular arithmetic on `Z`. Lean 4 core already
+  provides `BitVec n` with exactly these semantics (a `Fin (2^n)` wrapper)
+  together with a large proven lemma library, so we use it directly:
+
+    CompCert `Int.int`   =  `LCC.Int32`  :=  `BitVec 32`
+    CompCert `repr`      =  `BitVec.ofInt`
+    CompCert `unsigned`  =  `BitVec.toNat` (coerced to `Int`)
+    CompCert `signed`    =  `BitVec.toInt`
+
+  Operations live in namespace `LCC.I32` (Coq module `Int`; renamed to
+  avoid clashing with Lean's `Int`) and carry their Integers.v names, so
+  later passes can be ported by search-and-replace `Int.add_commut` →
+  `I32.add_commut`, etc.
+
+  Not ported so far (subsumed or deferred):
+  - the `eqm` (equality-modulo) machinery: subsumed by `BitVec`'s
+    `ofInt_add`/`ofInt_mul`/... congruence lemmas;
+  - `bits_signed`/`bits_below` (core Lean has no `Int.testBit` and bit
+    indices here are `Nat`), `divmodu2`/`divmods2`, `shrx`/`shr_carry`,
+    `mulhu`/`mulhs`, carry/borrow/overflow flags, `one_bits` decomposition
+    theorems, and the `shru_shl`/`shr_shl` case-split theorems — TODO.
+
+  This slice adds: the bit-level `testbit` theory, `zero_ext`/`sign_ext`,
+  shift composition, rotates (`rol`/`ror`/`rolm`), `is_power2`/`one_bits`,
+  the `I64` core (wordsize 64), and the `I64` ↔ `I32` word bridges
+  (`loword`/`hiword`/`ofwords`).
+-/
+
+namespace LCC
+
+/-! ## Comparisons — Integers.v `comparison` (defined outside the functor) -/
+
+/-- `Integers.comparison`: the six standard comparisons. -/
+inductive Comparison : Type where
+  | Ceq : Comparison    -- same
+  | Cne : Comparison    -- different
+  | Clt : Comparison    -- less than
+  | Cle : Comparison    -- less than or equal
+  | Cgt : Comparison    -- greater than
+  | Cge : Comparison    -- greater than or equal
+  deriving DecidableEq, Repr, Inhabited
+
+/-- `Integers.negate_comparison`. -/
+def negateComparison : Comparison → Comparison
+  | .Ceq => .Cne
+  | .Cne => .Ceq
+  | .Clt => .Cge
+  | .Cle => .Cgt
+  | .Cgt => .Cle
+  | .Cge => .Clt
+
+/-- `Integers.swap_comparison`. -/
+def swapComparison : Comparison → Comparison
+  | .Ceq => .Ceq
+  | .Cne => .Cne
+  | .Clt => .Cgt
+  | .Cle => .Cge
+  | .Cgt => .Clt
+  | .Cge => .Cle
+
+/-! ## The machine-integer types
+
+  CompCert instantiates the `Make` functor at wordsizes 8, 16, 32, 64
+  (`Byte`, `Int16` via `Wordsize_16`, `Int`, `Int64`). Abbreviations keep
+  every core `BitVec` lemma directly applicable. -/
+
+/-- CompCert `Int.int` (32-bit machine integers). -/
+abbrev Int32 := BitVec 32
+/-- CompCert `Int64.int`. -/
+abbrev Int64 := BitVec 64
+/-- CompCert 16-bit machine integers (functor at `Wordsize_16`). -/
+abbrev Int16 := BitVec 16
+/-- CompCert `Byte.int` (functor at `Wordsize_8`). -/
+abbrev Byte := BitVec 8
+
+namespace I32
+
+/-! ### Parameters — Integers.v `wordsize`, `modulus`, ...
+  Defined as literals (rather than via `two_power_nat`) so that `omega`
+  can consume them directly; `modulus_power` etc. record the intended
+  characterizations. -/
+
+/-- `Int.wordsize`. -/
+def wordsize : Nat := 32
+/-- `Int.modulus` = 2^32. -/
+def modulus : Int := 4294967296
+/-- `Int.half_modulus` = 2^31. -/
+def half_modulus : Int := 2147483648
+/-- `Int.max_unsigned` = 2^32 - 1. -/
+def max_unsigned : Int := 4294967295
+/-- `Int.max_signed` = 2^31 - 1. -/
+def max_signed : Int := 2147483647
+/-- `Int.min_signed` = -2^31. -/
+def min_signed : Int := -2147483648
+
+/-- `Int.modulus_power`: `modulus = two_p zwordsize`. -/
+theorem modulus_power : modulus = 2 ^ wordsize := by decide
+/-- `Int.modulus_pos`. -/
+theorem modulus_pos : modulus > 0 := by decide
+/-- `Int.modulus_gt_one`. -/
+theorem modulus_gt_one : modulus > 1 := by decide
+/-- `Int.half_modulus_power`: `half_modulus = two_p (zwordsize - 1)`. -/
+theorem half_modulus_power : half_modulus = 2 ^ (wordsize - 1) := by decide
+/-- `Int.half_modulus_modulus`. -/
+theorem half_modulus_modulus : modulus = 2 * half_modulus := by decide
+/-- `Int.half_modulus_pos`. -/
+theorem half_modulus_pos : half_modulus > 0 := by decide
+/-- `Int.min_signed_neg`. -/
+theorem min_signed_neg : min_signed < 0 := by decide
+/-- `Int.max_signed_pos`. -/
+theorem max_signed_pos : max_signed ≥ 0 := by decide
+/-- `Int.wordsize_max_unsigned`. -/
+theorem wordsize_max_unsigned : (wordsize : Int) ≤ max_unsigned := by decide
+/-- `Int.max_signed_unsigned`. -/
+theorem max_signed_unsigned : max_signed < max_unsigned := by decide
+
+/-! ### Representation — Integers.v `repr`, `unsigned`, `signed`
+  `eq_dec` is Lean's derived `DecidableEq (BitVec 32)` instance. -/
+
+/-- `Int.repr`: the machine integer for a mathematical integer, taken
+    modulo `modulus`. -/
+def repr (x : Int) : Int32 := BitVec.ofInt 32 x
+
+/-- `Int.unsigned`: the unsigned interpretation, in `[0, modulus)`. -/
+def unsigned (x : Int32) : Int := (x.toNat : Int)
+
+/-- `Int.signed`: the signed (two's-complement) interpretation, in
+    `[min_signed, max_signed]`. -/
+def signed (x : Int32) : Int := x.toInt
+
+/-- `Int.zero`. -/
+def zero : Int32 := repr 0
+/-- `Int.one`. -/
+def one : Int32 := repr 1
+/-- `Int.mone` (minus one). -/
+def mone : Int32 := repr (-1)
+/-- `Int.iwordsize`: the wordsize as a machine integer. -/
+def iwordsize : Int32 := repr 32
+
+/-- Normalization: `zero` is `BitVec` zero. (No Integers.v counterpart;
+    lets `BitVec` lemmas about `0#32` apply.) -/
+theorem zero_def : zero = 0#32 := rfl
+/-- Normalization: `one` is `BitVec` one. -/
+theorem one_def : one = 1#32 := rfl
+/-- Normalization: `mone` is `BitVec` minus-one. -/
+theorem mone_def : mone = -(1#32) := by decide
+/-- Normalization: `mone` is the all-ones bitvector. -/
+theorem mone_allOnes : mone = BitVec.allOnes 32 := by decide
+
+/-! ### Arithmetic and logical operations — Integers.v definitions.
+  Each delegates to the `BitVec` operation with identical semantics
+  (all agree with CompCert's `repr (⋯ (unsigned/signed _) ⋯)` form,
+  including the division-by-zero and `min_signed / -1` conventions). -/
+
+/-- `Int.eq`: boolean equality test. -/
+def eq (x y : Int32) : Bool := x == y
+/-- `Int.lt`: signed less-than. -/
+def lt (x y : Int32) : Bool := BitVec.slt x y
+/-- `Int.ltu`: unsigned less-than. -/
+def ltu (x y : Int32) : Bool := BitVec.ult x y
+
+/-- `Int.neg`: `repr (- unsigned x)`. -/
+def neg (x : Int32) : Int32 := -x
+/-- `Int.add`: `repr (unsigned x + unsigned y)`. -/
+def add (x y : Int32) : Int32 := x + y
+/-- `Int.sub`: `repr (unsigned x - unsigned y)`. -/
+def sub (x y : Int32) : Int32 := x - y
+/-- `Int.mul`: `repr (unsigned x * unsigned y)`. -/
+def mul (x y : Int32) : Int32 := x * y
+
+/-- `Int.divs`: signed division, rounding toward zero (`Z.quot`).
+    `divs x zero = zero`; `divs min_signed mone = min_signed` (wraps). -/
+def divs (x y : Int32) : Int32 := BitVec.sdiv x y
+/-- `Int.mods`: signed remainder (`Z.rem`, sign of the dividend);
+    `mods x zero = x`. -/
+def mods (x y : Int32) : Int32 := BitVec.srem x y
+/-- `Int.divu`: unsigned division; `divu x zero = zero`. -/
+def divu (x y : Int32) : Int32 := x / y
+/-- `Int.modu`: unsigned modulus; `modu x zero = x`. -/
+def modu (x y : Int32) : Int32 := x % y
+
+/-- `Int.and`. -/
+def and (x y : Int32) : Int32 := x &&& y
+/-- `Int.or`. -/
+def or (x y : Int32) : Int32 := x ||| y
+/-- `Int.xor`. -/
+def xor (x y : Int32) : Int32 := x ^^^ y
+/-- `Int.not`: defined as `xor x mone`, exactly as in Integers.v
+    (see `not_def` for the `BitVec` complement form). -/
+def not (x : Int32) : Int32 := xor x mone
+
+/-- `Int.shl`: left shift by `unsigned y` (zero for shifts ≥ 32). -/
+def shl (x y : Int32) : Int32 := x <<< y
+/-- `Int.shru`: logical (unsigned) right shift by `unsigned y`. -/
+def shru (x y : Int32) : Int32 := x >>> y
+/-- `Int.shr`: arithmetic (signed) right shift by `unsigned y`. -/
+def shr (x y : Int32) : Int32 := BitVec.sshiftRight' x y
+
+/-- `Int.cmp`: signed comparison. -/
+def cmp : Comparison → Int32 → Int32 → Bool
+  | .Ceq, x, y => eq x y
+  | .Cne, x, y => !(eq x y)
+  | .Clt, x, y => lt x y
+  | .Cle, x, y => !(lt y x)
+  | .Cgt, x, y => lt y x
+  | .Cge, x, y => !(lt x y)
+
+/-- `Int.cmpu`: unsigned comparison. -/
+def cmpu : Comparison → Int32 → Int32 → Bool
+  | .Ceq, x, y => eq x y
+  | .Cne, x, y => !(eq x y)
+  | .Clt, x, y => ltu x y
+  | .Cle, x, y => !(ltu y x)
+  | .Cgt, x, y => ltu y x
+  | .Cge, x, y => !(ltu x y)
+
+/-! ### Properties of the coercions between `Int` and `Int32`
+  Integers.v section "Properties of the coercions between [Z] and [int]". -/
+
+/-- `Int.unsigned_range`: `0 ≤ unsigned i < modulus`. -/
+theorem unsigned_range (i : Int32) : 0 ≤ unsigned i ∧ unsigned i < modulus := by
+  have h := i.isLt
+  have e : (2 : Nat) ^ 32 = 4294967296 := by decide
+  simp only [unsigned, modulus]
+  omega
+
+/-- `Int.unsigned_range_2`: `0 ≤ unsigned i ≤ max_unsigned`. -/
+theorem unsigned_range_2 (i : Int32) : 0 ≤ unsigned i ∧ unsigned i ≤ max_unsigned := by
+  have h := unsigned_range i
+  simp only [modulus] at h
+  simp only [max_unsigned]
+  omega
+
+/-- `Int.signed_range`: `min_signed ≤ signed i ≤ max_signed`. -/
+theorem signed_range (i : Int32) : min_signed ≤ signed i ∧ signed i ≤ max_signed := by
+  have h1 := BitVec.le_toInt i
+  have h2 := BitVec.toInt_lt (x := i)
+  have e : (2 : Int) ^ (32 - 1) = 2147483648 := by decide
+  simp only [signed, min_signed, max_signed]
+  omega
+
+/-- `Int.repr_unsigned`: `repr (unsigned i) = i`. -/
+theorem repr_unsigned (i : Int32) : repr (unsigned i) = i := by
+  simp [repr, unsigned, BitVec.ofNat_toNat]
+
+/-- `Int.repr_signed`: `repr (signed i) = i`. -/
+theorem repr_signed (i : Int32) : repr (signed i) = i :=
+  BitVec.ofInt_toInt
+
+/-- `Int.unsigned_repr_eq`: `unsigned (repr x) = x mod modulus`. -/
+theorem unsigned_repr_eq (x : Int) : unsigned (repr x) = x % modulus := by
+  simp only [unsigned, repr, BitVec.toNat_ofInt]
+  have e : (((2 : Nat) ^ 32 : Nat) : Int) = modulus := by decide
+  rw [e]
+  simp only [modulus]
+  omega
+
+/-- `Int.unsigned_repr`: for `0 ≤ z ≤ max_unsigned`, `unsigned (repr z) = z`. -/
+theorem unsigned_repr (z : Int) (h1 : 0 ≤ z) (h2 : z ≤ max_unsigned) :
+    unsigned (repr z) = z := by
+  rw [unsigned_repr_eq]
+  simp only [max_unsigned] at h2
+  simp only [modulus]
+  omega
+
+/-- `Int.signed_repr`: for `min_signed ≤ z ≤ max_signed`, `signed (repr z) = z`. -/
+theorem signed_repr (z : Int) (h1 : min_signed ≤ z) (h2 : z ≤ max_signed) :
+    signed (repr z) = z := by
+  refine BitVec.toInt_ofInt_eq_self (by decide) ?_ ?_ <;>
+  · simp only [min_signed, max_signed] at h1 h2
+    have e : (2 : Int) ^ (32 - 1) = 2147483648 := by decide
+    omega
+
+/-- `Int.signed_eq_unsigned`: if `unsigned x ≤ max_signed` the two
+    interpretations agree. -/
+theorem signed_eq_unsigned (x : Int32) (h : unsigned x ≤ max_signed) :
+    signed x = unsigned x := by
+  simp only [unsigned, max_signed] at h
+  have e : (2 : Nat) ^ 32 = 4294967296 := by decide
+  have h2 : 2 * x.toNat < 2 ^ 32 := by omega
+  simp only [signed, unsigned, BitVec.toInt_eq_toNat_of_lt h2]
+
+/-- `Int.signed_positive`: `0 ≤ signed x ↔ unsigned x ≤ max_signed`. -/
+theorem signed_positive (x : Int32) : 0 ≤ signed x ↔ unsigned x ≤ max_signed := by
+  have h := x.isLt
+  have e : (2 : Nat) ^ 32 = 4294967296 := by decide
+  simp only [signed, unsigned, max_signed, BitVec.toInt_eq_toNat_cond]
+  split <;> omega
+
+/-! ### Properties of zero, one, minus one -/
+
+/-- `Int.unsigned_zero`. -/
+theorem unsigned_zero : unsigned zero = 0 := by decide
+/-- `Int.unsigned_one`. -/
+theorem unsigned_one : unsigned one = 1 := by decide
+/-- `Int.unsigned_mone`: `unsigned mone = modulus - 1`. -/
+theorem unsigned_mone : unsigned mone = modulus - 1 := by decide
+/-- `Int.signed_zero`. -/
+theorem signed_zero : signed zero = 0 := by decide
+/-- `Int.signed_one` (Coq assumes `zwordsize > 1`; true outright at 32 bits). -/
+theorem signed_one : signed one = 1 := by decide
+/-- `Int.signed_mone`. -/
+theorem signed_mone : signed mone = -1 := by decide
+/-- `Int.one_not_zero`. -/
+theorem one_not_zero : one ≠ zero := by decide
+/-- `Int.unsigned_repr_wordsize`. -/
+theorem unsigned_repr_wordsize : unsigned iwordsize = 32 := by decide
+
+/-! ### Properties of equality -/
+
+/-- `Int.eq_true`: `eq x x = true`. -/
+theorem eq_true (x : Int32) : eq x x = true := by simp [eq]
+
+/-- `Int.eq_false`: `x ≠ y → eq x y = false`. -/
+theorem eq_false (x y : Int32) (h : x ≠ y) : eq x y = false := by
+  show (x == y) = false
+  cases hb : (x == y) with
+  | false => rfl
+  | true => exact absurd (eq_of_beq hb) h
+
+/-- `Int.eq_sym`: `eq x y = eq y x`. -/
+theorem eq_sym (x y : Int32) : eq x y = eq y x := by
+  by_cases h : x = y
+  · subst h; rfl
+  · rw [eq_false x y h, eq_false y x (fun hc => h hc.symm)]
+
+/-- `Int.eq_spec`: `eq` decides propositional equality. -/
+theorem eq_spec (x y : Int32) : if eq x y then x = y else x ≠ y := by
+  by_cases h : x = y
+  · simp [h, eq_true]
+  · simp [eq_false x y h, h]
+
+/-- `Int.same_if_eq`: `eq x y = true → x = y`. -/
+theorem same_if_eq (x y : Int32) (h : eq x y = true) : x = y :=
+  eq_of_beq h
+
+/-! ### Properties of addition -/
+
+/-- `Int.add_unsigned`: `add x y = repr (unsigned x + unsigned y)`
+    (CompCert's definition; here a theorem about `BitVec.add`). -/
+theorem add_unsigned (x y : Int32) : add x y = repr (unsigned x + unsigned y) := by
+  simp [add, repr, unsigned, BitVec.ofInt_add, BitVec.ofNat_toNat]
+
+/-- `Int.add_signed`: `add x y = repr (signed x + signed y)`. -/
+theorem add_signed (x y : Int32) : add x y = repr (signed x + signed y) := by
+  show x + y = BitVec.ofInt 32 (x.toInt + y.toInt)
+  rw [BitVec.ofInt_add, BitVec.ofInt_toInt, BitVec.ofInt_toInt]
+
+/-- `Int.add_commut`. -/
+theorem add_commut (x y : Int32) : add x y = add y x := BitVec.add_comm x y
+
+/-- `Int.add_zero`. -/
+theorem add_zero (x : Int32) : add x zero = x := BitVec.add_zero x
+
+/-- `Int.add_zero_l`. -/
+theorem add_zero_l (x : Int32) : add zero x = x := BitVec.zero_add x
+
+/-- `Int.add_assoc`. -/
+theorem add_assoc (x y z : Int32) : add (add x y) z = add x (add y z) :=
+  BitVec.add_assoc x y z
+
+/-- `Int.add_permut`. -/
+theorem add_permut (x y z : Int32) : add x (add y z) = add y (add x z) := by
+  show x + (y + z) = y + (x + z)
+  rw [← BitVec.add_assoc, BitVec.add_comm x y, BitVec.add_assoc]
+
+/-- `Int.add_neg_zero`: `add x (neg x) = zero`. -/
+theorem add_neg_zero (x : Int32) : add x (neg x) = zero := BitVec.add_right_neg x
+
+/-! ### Properties of negation -/
+
+/-- `Int.neg_repr`: `neg (repr z) = repr (-z)`. -/
+theorem neg_repr (z : Int) : neg (repr z) = repr (-z) :=
+  (BitVec.ofInt_neg (w := 32) (n := z)).symm
+
+/-- `Int.neg_zero`. -/
+theorem neg_zero : neg zero = zero := by decide
+
+/-- `Int.neg_involutive`. -/
+theorem neg_involutive (x : Int32) : neg (neg x) = x := BitVec.neg_neg
+
+/-- `Int.neg_add_distr`: `neg (add x y) = add (neg x) (neg y)`. -/
+theorem neg_add_distr (x y : Int32) : neg (add x y) = add (neg x) (neg y) := by
+  show -(x + y) = -x + -y
+  rw [BitVec.neg_add, BitVec.sub_eq_add_neg]
+
+/-! ### Properties of subtraction -/
+
+/-- `Int.sub_zero_l`: `sub x zero = x`. -/
+theorem sub_zero_l (x : Int32) : sub x zero = x := BitVec.sub_zero x
+
+/-- `Int.sub_zero_r`: `sub zero x = neg x`. -/
+theorem sub_zero_r (x : Int32) : sub zero x = neg x := BitVec.zero_sub x
+
+/-- `Int.sub_add_opp`: `sub x y = add x (neg y)`. -/
+theorem sub_add_opp (x y : Int32) : sub x y = add x (neg y) :=
+  BitVec.sub_eq_add_neg x y
+
+/-- `Int.sub_idem`: `sub x x = zero`. -/
+theorem sub_idem (x : Int32) : sub x x = zero := BitVec.sub_self x
+
+/-- `Int.sub_add_l`: `sub (add x y) z = add (sub x z) y`. -/
+theorem sub_add_l (x y z : Int32) : sub (add x y) z = add (sub x z) y := by
+  show x + y - z = x - z + y
+  rw [BitVec.sub_eq_add_neg, BitVec.sub_eq_add_neg, BitVec.add_assoc,
+    BitVec.add_comm y (-z), ← BitVec.add_assoc]
+
+/-- `Int.sub_add_r`: `sub x (add y z) = add (sub x z) (neg y)`. -/
+theorem sub_add_r (x y z : Int32) : sub x (add y z) = add (sub x z) (neg y) := by
+  show x - (y + z) = x - z + -y
+  rw [BitVec.sub_eq_add_neg, BitVec.neg_add, BitVec.sub_eq_add_neg,
+    BitVec.sub_eq_add_neg, BitVec.add_comm (-y) (-z), ← BitVec.add_assoc]
+
+/-- `Int.sub_shifted`: `sub (add x z) (add y z) = sub x y`. -/
+theorem sub_shifted (x y z : Int32) : sub (add x z) (add y z) = sub x y := by
+  show x + z - (y + z) = x - y
+  rw [BitVec.sub_eq_iff_eq_add, ← BitVec.add_assoc, BitVec.sub_add_cancel]
+
+/-- `Int.sub_signed`: `sub x y = repr (signed x - signed y)`. -/
+theorem sub_signed (x y : Int32) : sub x y = repr (signed x - signed y) := by
+  show x - y = BitVec.ofInt 32 (x.toInt - y.toInt)
+  rw [Int.sub_eq_add_neg, BitVec.ofInt_add, BitVec.ofInt_neg,
+    BitVec.ofInt_toInt, BitVec.ofInt_toInt, ← BitVec.sub_eq_add_neg]
+
+/-! ### Properties of multiplication -/
+
+/-- `Int.mul_commut`. -/
+theorem mul_commut (x y : Int32) : mul x y = mul y x := BitVec.mul_comm x y
+
+/-- `Int.mul_zero`: `mul x zero = zero`. -/
+theorem mul_zero (x : Int32) : mul x zero = zero := BitVec.mul_zero
+
+/-- `Int.mul_one`. -/
+theorem mul_one (x : Int32) : mul x one = x := BitVec.mul_one x
+
+/-- `Int.mul_mone`: `mul x mone = neg x`. -/
+theorem mul_mone (x : Int32) : mul x mone = neg x := by
+  rw [mone_def]
+  show x * -(1#32) = -x
+  rw [BitVec.mul_neg, BitVec.mul_one]
+
+/-- `Int.mul_assoc`. -/
+theorem mul_assoc (x y z : Int32) : mul (mul x y) z = mul x (mul y z) :=
+  BitVec.mul_assoc x y z
+
+/-- `Int.mul_add_distr_l`: `mul (add x y) z = add (mul x z) (mul y z)`. -/
+theorem mul_add_distr_l (x y z : Int32) :
+    mul (add x y) z = add (mul x z) (mul y z) := BitVec.add_mul
+
+/-- `Int.mul_add_distr_r`: `mul x (add y z) = add (mul x y) (mul x z)`. -/
+theorem mul_add_distr_r (x y z : Int32) :
+    mul x (add y z) = add (mul x y) (mul x z) := BitVec.mul_add
+
+/-- `Int.neg_mul_distr_l`: `neg (mul x y) = mul (neg x) y`. -/
+theorem neg_mul_distr_l (x y : Int32) : neg (mul x y) = mul (neg x) y :=
+  (BitVec.neg_mul x y).symm
+
+/-- `Int.neg_mul_distr_r`: `neg (mul x y) = mul x (neg y)`. -/
+theorem neg_mul_distr_r (x y : Int32) : neg (mul x y) = mul x (neg y) :=
+  (BitVec.mul_neg x y).symm
+
+/-- `Int.mul_signed`: `mul x y = repr (signed x * signed y)`. -/
+theorem mul_signed (x y : Int32) : mul x y = repr (signed x * signed y) := by
+  show x * y = BitVec.ofInt 32 (x.toInt * y.toInt)
+  rw [BitVec.ofInt_mul, BitVec.ofInt_toInt, BitVec.ofInt_toInt]
+
+/-! ### Properties of division and modulus -/
+
+/-- `Int.modu_divu`: `modu x y = sub x (mul (divu x y) y)`.
+    (The `y ≠ zero` hypothesis of Integers.v is kept for name fidelity,
+    though the identity holds unconditionally for `BitVec`.) -/
+theorem modu_divu (x y : Int32) (_ : y ≠ zero) :
+    modu x y = sub x (mul (divu x y) y) := by
+  apply BitVec.eq_of_toNat_eq
+  have hx := x.isLt
+  have hq : x.toNat / y.toNat * y.toNat ≤ x.toNat := Nat.div_mul_le_self _ _
+  have hdm := Nat.div_add_mod x.toNat y.toNat
+  rw [Nat.mul_comm] at hdm
+  simp only [modu, sub, mul, divu, BitVec.toNat_umod, BitVec.toNat_sub,
+    BitVec.toNat_mul, BitVec.toNat_udiv]
+  have e : (2 : Nat) ^ 32 = 4294967296 := by decide
+  simp only [e] at *
+  have hm : x.toNat / y.toNat * y.toNat % 4294967296 = x.toNat / y.toNat * y.toNat :=
+    Nat.mod_eq_of_lt (by omega)
+  rw [hm]
+  omega
+
+/-- `Int.divu_one`: `divu x one = x`. -/
+theorem divu_one (x : Int32) : divu x one = x := BitVec.udiv_one
+
+/-- `Int.modu_one`: `modu x one = zero`. -/
+theorem modu_one (x : Int32) : modu x one = zero := BitVec.umod_one
+
+/-- `Int.divs_one` (Coq assumes `zwordsize > 1`; true outright at 32 bits). -/
+theorem divs_one (x : Int32) : divs x one = x := BitVec.sdiv_one
+
+-- TODO (later slice): `mods_divs`, `divs_mone`, `mods_mone`,
+-- `divmodu2_divu_modu`, `divmods2_divs_mods` — need the signed
+-- quotient/remainder theory over `toInt`.
+
+/-! ### Properties of bitwise and, or, xor -/
+
+/-- `Int.and_commut`. -/
+theorem and_commut (x y : Int32) : and x y = and y x := BitVec.and_comm x y
+
+/-- `Int.and_assoc`. -/
+theorem and_assoc (x y z : Int32) : and (and x y) z = and x (and y z) :=
+  BitVec.and_assoc x y z
+
+/-- `Int.and_zero`: `and x zero = zero`. -/
+theorem and_zero (x : Int32) : and x zero = zero := BitVec.and_zero
+
+/-- `Int.and_mone`: `and x mone = x`. -/
+theorem and_mone (x : Int32) : and x mone = x := by
+  rw [mone_allOnes]; exact BitVec.and_allOnes
+
+/-- `Int.and_idem`. -/
+theorem and_idem (x : Int32) : and x x = x := BitVec.and_self
+
+/-- `Int.or_commut`. -/
+theorem or_commut (x y : Int32) : or x y = or y x := BitVec.or_comm x y
+
+/-- `Int.or_assoc`. -/
+theorem or_assoc (x y z : Int32) : or (or x y) z = or x (or y z) :=
+  BitVec.or_assoc x y z
+
+/-- `Int.or_zero`: `or x zero = x`. -/
+theorem or_zero (x : Int32) : or x zero = x := BitVec.or_zero
+
+/-- `Int.or_mone`: `or x mone = mone`. -/
+theorem or_mone (x : Int32) : or x mone = mone := by
+  rw [mone_allOnes]; exact BitVec.or_allOnes
+
+/-- `Int.or_idem`. -/
+theorem or_idem (x : Int32) : or x x = x := BitVec.or_self
+
+/-- `Int.and_or_distrib`: `and x (or y z) = or (and x y) (and x z)`. -/
+theorem and_or_distrib (x y z : Int32) :
+    and x (or y z) = or (and x y) (and x z) := by
+  show x &&& (y ||| z) = (x &&& y) ||| (x &&& z)
+  apply BitVec.eq_of_getLsbD_eq
+  intro i _
+  simp only [BitVec.getLsbD_and, BitVec.getLsbD_or]
+  cases x.getLsbD i <;> cases y.getLsbD i <;> cases z.getLsbD i <;> rfl
+
+/-- `Int.or_and_distrib`: `or x (and y z) = and (or x y) (or x z)`. -/
+theorem or_and_distrib (x y z : Int32) :
+    or x (and y z) = and (or x y) (or x z) := by
+  show x ||| (y &&& z) = (x ||| y) &&& (x ||| z)
+  apply BitVec.eq_of_getLsbD_eq
+  intro i _
+  simp only [BitVec.getLsbD_and, BitVec.getLsbD_or]
+  cases x.getLsbD i <;> cases y.getLsbD i <;> cases z.getLsbD i <;> rfl
+
+/-- `Int.and_or_absorb`: `and x (or x y) = x`. -/
+theorem and_or_absorb (x y : Int32) : and x (or x y) = x := by
+  show x &&& (x ||| y) = x
+  apply BitVec.eq_of_getLsbD_eq
+  intro i _
+  simp only [BitVec.getLsbD_and, BitVec.getLsbD_or]
+  cases x.getLsbD i <;> cases y.getLsbD i <;> rfl
+
+/-- `Int.or_and_absorb`: `or x (and x y) = x`. -/
+theorem or_and_absorb (x y : Int32) : or x (and x y) = x := by
+  show x ||| (x &&& y) = x
+  apply BitVec.eq_of_getLsbD_eq
+  intro i _
+  simp only [BitVec.getLsbD_and, BitVec.getLsbD_or]
+  cases x.getLsbD i <;> cases y.getLsbD i <;> rfl
+
+/-- `Int.xor_commut`. -/
+theorem xor_commut (x y : Int32) : xor x y = xor y x := BitVec.xor_comm x y
+
+/-- `Int.xor_assoc`. -/
+theorem xor_assoc (x y z : Int32) : xor (xor x y) z = xor x (xor y z) :=
+  BitVec.xor_assoc x y z
+
+/-- `Int.xor_zero`: `xor x zero = x`. -/
+theorem xor_zero (x : Int32) : xor x zero = x := BitVec.xor_zero
+
+/-- `Int.xor_idem`: `xor x x = zero`. -/
+theorem xor_idem (x : Int32) : xor x x = zero := BitVec.xor_self
+
+/-- `Int.xor_zero_one`: `xor zero one = one`. -/
+theorem xor_zero_one : xor zero one = one := by decide
+
+/-- `Int.xor_one_one`: `xor one one = zero`. -/
+theorem xor_one_one : xor one one = zero := by decide
+
+/-- `Int.xor_zero_equal`: `xor x y = zero → x = y`. -/
+theorem xor_zero_equal (x y : Int32) (h : xor x y = zero) : x = y := by
+  have h' : x ^^^ y = 0#32 := h
+  calc x = x ^^^ 0#32 := by rw [BitVec.xor_zero]
+    _ = x ^^^ (x ^^^ y) := by rw [h']
+    _ = (x ^^^ x) ^^^ y := (BitVec.xor_assoc x x y).symm
+    _ = y := by rw [BitVec.xor_self, BitVec.zero_xor]
+
+/-- `Int.xor_is_zero`: `eq (xor x y) zero = eq x y`. -/
+theorem xor_is_zero (x y : Int32) : eq (xor x y) zero = eq x y := by
+  by_cases h : x = y
+  · subst h
+    have hz : xor x x = zero := xor_idem x
+    rw [hz, eq_true, eq_true]
+  · have hne : xor x y ≠ zero := fun hc => h (xor_zero_equal x y hc)
+    rw [eq_false _ _ hne, eq_false _ _ h]
+
+/-! ### Properties of bitwise complement -/
+
+/-- Normalization: `not` is `BitVec` complement. (No Integers.v
+    counterpart; Coq proves the analogous `bits_not`.) -/
+theorem not_def (x : Int32) : not x = ~~~x := by
+  show x ^^^ mone = ~~~x
+  rw [mone_allOnes, BitVec.xor_allOnes]
+
+/-- `Int.not_involutive`. -/
+theorem not_involutive (x : Int32) : not (not x) = x := by
+  rw [not_def, not_def, BitVec.not_not]
+
+/-- `Int.not_zero`: `not zero = mone`. -/
+theorem not_zero : not zero = mone := by decide
+
+/-- `Int.not_mone`: `not mone = zero`. -/
+theorem not_mone : not mone = zero := by decide
+
+/-- `Int.not_or_and_not`: `not (or x y) = and (not x) (not y)`. -/
+theorem not_or_and_not (x y : Int32) : not (or x y) = and (not x) (not y) := by
+  simp only [not_def]
+  show ~~~(x ||| y) = ~~~x &&& ~~~y
+  exact BitVec.not_or
+
+/-- `Int.not_and_or_not`: `not (and x y) = or (not x) (not y)`. -/
+theorem not_and_or_not (x y : Int32) : not (and x y) = or (not x) (not y) := by
+  simp only [not_def]
+  show ~~~(x &&& y) = ~~~x ||| ~~~y
+  exact BitVec.not_and
+
+/-- `Int.and_not_self`: `and x (not x) = zero`. -/
+theorem and_not_self (x : Int32) : and x (not x) = zero := by
+  rw [not_def]; exact BitVec.and_not_self x
+
+/-- `Int.or_not_self`: `or x (not x) = mone`. -/
+theorem or_not_self (x : Int32) : or x (not x) = mone := by
+  rw [not_def, mone_allOnes]; exact BitVec.or_not_self x
+
+/-- `Int.xor_not_self`: `xor x (not x) = mone`. -/
+theorem xor_not_self (x : Int32) : xor x (not x) = mone := by
+  rw [not_def, mone_allOnes]
+  show x ^^^ ~~~x = BitVec.allOnes 32
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp only [BitVec.getLsbD_xor, BitVec.getLsbD_not, BitVec.getLsbD_allOnes, hi,
+    decide_true, Bool.true_and]
+  cases x.getLsbD i <;> rfl
+
+/-- `Int.not_neg`: `not x = add (neg x) mone`. -/
+theorem not_neg (x : Int32) : not x = add (neg x) mone := by
+  rw [not_def, mone_def]
+  show ~~~x = -x + -(1#32)
+  rw [BitVec.not_eq_neg_add, BitVec.sub_eq_add_neg]
+
+/-- `Int.neg_not`: `neg x = add (not x) one`. -/
+theorem neg_not (x : Int32) : neg x = add (not x) one := by
+  rw [not_def]
+  show -x = ~~~x + 1#32
+  exact BitVec.neg_eq_not_add x
+
+/-! ### Properties of shifts -/
+
+/-- `Int.shl_zero`: `shl x zero = x`. -/
+theorem shl_zero (x : Int32) : shl x zero = x := by
+  show x <<< (0#32) = x
+  exact BitVec.shiftLeft_zero'
+
+/-- `Int.shru_zero`: `shru x zero = x`. -/
+theorem shru_zero (x : Int32) : shru x zero = x := by
+  show x >>> (0#32) = x
+  rw [BitVec.ushiftRight_eq']
+  simp [BitVec.ushiftRight_zero]
+
+/-- `Int.shr_zero`: `shr x zero = x`. -/
+theorem shr_zero (x : Int32) : shr x zero = x := by
+  show BitVec.sshiftRight' x (0#32) = x
+  rw [BitVec.sshiftRight'_ofNat_eq_sshiftRight]
+  simp [BitVec.sshiftRight]
+
+/-! ### Bit-level properties — Integers.v section "Bit-level properties"
+
+  CompCert defines `testbit x i := Z.testbit (unsigned x) i` with a `Z`
+  bit index; we use `Nat` indices and `BitVec.getLsbD`, which agrees with
+  the Coq definition for every `i ≥ 0`. Coq's `bits_below` (bits at
+  negative indices are `false`) has no `Nat` counterpart and is dropped.
+  Where Integers.v writes `unsigned y` for a shift amount or bit index,
+  the `Nat` form `BitVec.toNat` appears instead (`unsigned` is exactly
+  its coercion to `Int`). -/
+
+/-- `Int.testbit`: bit `i` of the unsigned interpretation. -/
+def testbit (x : Int32) (i : Nat) : Bool := x.getLsbD i
+
+/-- `Int.testbit_repr`, restricted to the nonnegative inputs (as `Nat`;
+    core Lean has no `Int.testBit`). -/
+theorem testbit_repr (x : Nat) (i : Nat) (h : i < wordsize) :
+    testbit (repr x) i = x.testBit i := by
+  have h' : i < 32 := h
+  show (BitVec.ofInt 32 (x : Int)).getLsbD i = x.testBit i
+  rw [BitVec.ofInt_natCast, BitVec.getLsbD_ofNat]
+  simp [h']
+
+/-- `Int.same_bits_eq`: bit-level extensionality. -/
+theorem same_bits_eq (x y : Int32)
+    (h : ∀ i : Nat, i < wordsize → testbit x i = testbit y i) : x = y :=
+  BitVec.eq_of_getLsbD_eq fun i hi => h i hi
+
+/-- `Int.bits_above`: bits at or above the wordsize are `false`. -/
+theorem bits_above (x : Int32) (i : Nat) (h : wordsize ≤ i) :
+    testbit x i = false :=
+  BitVec.getLsbD_of_ge x i h
+
+/-- `Int.bits_zero`. -/
+theorem bits_zero (i : Nat) : testbit zero i = false := by
+  simp [testbit, zero_def]
+
+/-- `Int.bits_one`: only bit 0 of `one` is set. -/
+theorem bits_one (n : Nat) : testbit one n = decide (n = 0) := by
+  simp [testbit, one_def]
+
+/-- `Int.bits_mone`: all in-range bits of `mone` are set. -/
+theorem bits_mone (i : Nat) (h : i < wordsize) : testbit mone i = true := by
+  have h' : i < 32 := h
+  show mone.getLsbD i = true
+  rw [mone_allOnes, BitVec.getLsbD_allOnes]
+  exact decide_eq_true h'
+
+/-- `Int.sign_bit_of_unsigned`: the top bit reads the sign. -/
+theorem sign_bit_of_unsigned (x : Int32) :
+    testbit x (wordsize - 1) =
+      if unsigned x < half_modulus then false else true := by
+  show x.getLsbD (32 - 1) = if (x.toNat : Int) < 2147483648 then false else true
+  rw [← BitVec.msb_eq_getLsbD_last, BitVec.msb_eq_decide]
+  have e : (2 : Nat) ^ (32 - 1) = 2147483648 := by decide
+  by_cases h : (x.toNat : Int) < 2147483648
+  · rw [if_pos h]
+    have hn : ¬ (2 ^ (32 - 1) ≤ x.toNat) := by omega
+    simp [hn]
+  · rw [if_neg h]
+    have hp : 2 ^ (32 - 1) ≤ x.toNat := by omega
+    simp [hp]
+
+/-- `Int.bits_and`. (Coq restricts to in-range `i`; here unconditional,
+    both sides being `false` above the wordsize.) -/
+theorem bits_and (x y : Int32) (i : Nat) :
+    testbit (and x y) i = (testbit x i && testbit y i) :=
+  BitVec.getLsbD_and
+
+/-- `Int.bits_or`. -/
+theorem bits_or (x y : Int32) (i : Nat) :
+    testbit (or x y) i = (testbit x i || testbit y i) :=
+  BitVec.getLsbD_or
+
+/-- `Int.bits_xor`. -/
+theorem bits_xor (x y : Int32) (i : Nat) :
+    testbit (xor x y) i = (testbit x i ^^ testbit y i) :=
+  BitVec.getLsbD_xor
+
+/-- `Int.bits_not`. -/
+theorem bits_not (x : Int32) (i : Nat) (h : i < wordsize) :
+    testbit (not x) i = !(testbit x i) := by
+  have h' : i < 32 := h
+  rw [not_def]
+  show (~~~x).getLsbD i = !(x.getLsbD i)
+  simp [h']
+
+-- TODO: `bits_signed`, `bits_le` — need an `Int.testBit` / `Nat.testBit`
+-- comparison theory not available in core Lean.
+
+/-- `Int.bits_shl`. -/
+theorem bits_shl (x y : Int32) (i : Nat) (h : i < wordsize) :
+    testbit (shl x y) i =
+      if i < y.toNat then false else testbit x (i - y.toNat) := by
+  have h' : i < 32 := h
+  show (x <<< y).getLsbD i =
+    if i < y.toNat then false else x.getLsbD (i - y.toNat)
+  rw [BitVec.getLsbD_shiftLeft']
+  by_cases hc : i < y.toNat
+  · rw [if_pos hc]; simp [hc]
+  · rw [if_neg hc]; simp [hc, h']
+
+/-- `Int.bits_shru` (Coq's in-range hypothesis is kept for name
+    fidelity; with `Nat` indices the identity holds unconditionally). -/
+theorem bits_shru (x y : Int32) (i : Nat) (_h : i < wordsize) :
+    testbit (shru x y) i =
+      if i + y.toNat < wordsize then testbit x (i + y.toNat) else false := by
+  show (x >>> y).getLsbD i =
+    if i + y.toNat < 32 then x.getLsbD (i + y.toNat) else false
+  rw [BitVec.ushiftRight_eq', BitVec.getLsbD_ushiftRight]
+  by_cases hc : i + y.toNat < 32
+  · rw [if_pos hc, Nat.add_comm]
+  · rw [if_neg hc]
+    exact BitVec.getLsbD_of_ge x _ (by omega)
+
+/-- `Int.bits_shr`: the arithmetic shift replicates the sign bit. -/
+theorem bits_shr (x y : Int32) (i : Nat) (h : i < wordsize) :
+    testbit (shr x y) i =
+      testbit x (if i + y.toNat < wordsize then i + y.toNat
+                 else wordsize - 1) := by
+  have h' : i < 32 := h
+  show (BitVec.sshiftRight' x y).getLsbD i =
+    x.getLsbD (if i + y.toNat < 32 then i + y.toNat else 32 - 1)
+  rw [BitVec.getLsbD_sshiftRight', BitVec.msb_eq_getLsbD_last]
+  have hn : ¬ (32 ≤ i) := by omega
+  simp only [hn, decide_false, Bool.not_false, Bool.true_and]
+  rw [Nat.add_comm y.toNat i]
+  by_cases hc : i + y.toNat < 32
+  · rw [if_pos hc, if_pos hc]
+  · rw [if_neg hc, if_neg hc]
+
+/-! ### Shift composition — Integers.v shift theorems -/
+
+/-- `Int.ltu_inv` (the `0 ≤` half is `unsigned_range`). -/
+theorem ltu_inv (x y : Int32) (h : ltu x y = true) :
+    unsigned x < unsigned y := by
+  simp only [ltu, BitVec.ult_eq_decide, decide_eq_true_eq] at h
+  simp only [unsigned]
+  omega
+
+/-- `Int.ltu_iwordsize_inv`, in `Nat` form: a shift amount below
+    `iwordsize` is a `Nat` below the wordsize. -/
+theorem ltu_iwordsize_inv (x : Int32) (h : ltu x iwordsize = true) :
+    x.toNat < wordsize := by
+  simp only [ltu, BitVec.ult_eq_decide, decide_eq_true_eq] at h
+  have e : iwordsize.toNat = 32 := by decide
+  rw [e] at h
+  exact h
+
+/-- `Int.and_shl`. -/
+theorem and_shl (x y n : Int32) :
+    and (shl x n) (shl y n) = shl (and x y) n := by
+  show (x <<< n) &&& (y <<< n) = (x &&& y) <<< n
+  simp only [BitVec.shiftLeft_eq']
+  exact (BitVec.shiftLeft_and_distrib x y n.toNat).symm
+
+/-- `Int.or_shl`. -/
+theorem or_shl (x y n : Int32) :
+    or (shl x n) (shl y n) = shl (or x y) n := by
+  show (x <<< n) ||| (y <<< n) = (x ||| y) <<< n
+  simp only [BitVec.shiftLeft_eq']
+  exact (BitVec.shiftLeft_or_distrib x y n.toNat).symm
+
+/-- `Int.xor_shl`. -/
+theorem xor_shl (x y n : Int32) :
+    xor (shl x n) (shl y n) = shl (xor x y) n := by
+  show (x <<< n) ^^^ (y <<< n) = (x ^^^ y) <<< n
+  simp only [BitVec.shiftLeft_eq']
+  exact (BitVec.shiftLeft_xor_distrib x y n.toNat).symm
+
+/-- `Int.and_shru`. -/
+theorem and_shru (x y n : Int32) :
+    and (shru x n) (shru y n) = shru (and x y) n := by
+  show (x >>> n) &&& (y >>> n) = (x &&& y) >>> n
+  simp only [BitVec.ushiftRight_eq']
+  exact (BitVec.ushiftRight_and_distrib x y n.toNat).symm
+
+/-- `Int.or_shru`. -/
+theorem or_shru (x y n : Int32) :
+    or (shru x n) (shru y n) = shru (or x y) n := by
+  show (x >>> n) ||| (y >>> n) = (x ||| y) >>> n
+  simp only [BitVec.ushiftRight_eq']
+  exact (BitVec.ushiftRight_or_distrib x y n.toNat).symm
+
+/-- `Int.xor_shru`. -/
+theorem xor_shru (x y n : Int32) :
+    xor (shru x n) (shru y n) = shru (xor x y) n := by
+  show (x >>> n) ^^^ (y >>> n) = (x ^^^ y) >>> n
+  simp only [BitVec.ushiftRight_eq']
+  exact (BitVec.ushiftRight_xor_distrib x y n.toNat).symm
+
+/-- `Int.shl_shl` (the third hypothesis is kept for name fidelity; at
+    wordsize 32 it follows from the first two). -/
+theorem shl_shl (x y z : Int32)
+    (hy : ltu y iwordsize = true) (hz : ltu z iwordsize = true)
+    (_ : ltu (add y z) iwordsize = true) :
+    shl (shl x y) z = shl x (add y z) := by
+  have hy' : y.toNat < 32 := ltu_iwordsize_inv y hy
+  have hz' : z.toNat < 32 := ltu_iwordsize_inv z hz
+  show x <<< y <<< z = x <<< (y + z)
+  rw [BitVec.shiftLeft_shiftLeft', BitVec.shiftLeft_eq' (x := x) (y := y + z)]
+  congr 1
+  rw [BitVec.toNat_add]
+  exact (Nat.mod_eq_of_lt
+    (Nat.lt_of_lt_of_le (by omega) (by decide : (64 : Nat) ≤ 2 ^ 32))).symm
+
+/-- `Int.shru_shru`. -/
+theorem shru_shru (x y z : Int32)
+    (hy : ltu y iwordsize = true) (hz : ltu z iwordsize = true)
+    (_ : ltu (add y z) iwordsize = true) :
+    shru (shru x y) z = shru x (add y z) := by
+  have hy' : y.toNat < 32 := ltu_iwordsize_inv y hy
+  have hz' : z.toNat < 32 := ltu_iwordsize_inv z hz
+  show x >>> y >>> z = x >>> (y + z)
+  rw [BitVec.ushiftRight_eq' x y, BitVec.ushiftRight_eq' (x >>> y.toNat) z,
+    BitVec.ushiftRight_eq' x (y + z), ← BitVec.shiftRight_add]
+  congr 1
+  rw [BitVec.toNat_add]
+  exact (Nat.mod_eq_of_lt
+    (Nat.lt_of_lt_of_le (by omega) (by decide : (64 : Nat) ≤ 2 ^ 32))).symm
+
+/-- `Int.shr_shr`. -/
+theorem shr_shr (x y z : Int32)
+    (hy : ltu y iwordsize = true) (hz : ltu z iwordsize = true)
+    (_ : ltu (add y z) iwordsize = true) :
+    shr (shr x y) z = shr x (add y z) := by
+  have hy' : y.toNat < 32 := ltu_iwordsize_inv y hy
+  have hz' : z.toNat < 32 := ltu_iwordsize_inv z hz
+  show BitVec.sshiftRight' (BitVec.sshiftRight' x y) z =
+    BitVec.sshiftRight' x (y + z)
+  rw [BitVec.sshiftRight_eq', BitVec.sshiftRight_eq', BitVec.sshiftRight_eq',
+    ← BitVec.sshiftRight_add]
+  congr 1
+  rw [BitVec.toNat_add]
+  exact (Nat.mod_eq_of_lt
+    (Nat.lt_of_lt_of_le (by omega) (by decide : (64 : Nat) ≤ 2 ^ 32))).symm
+
+/-! ### Powers of two — Integers.v `is_power2`, `one_bits`, and the
+  relation between shifts and multiplications/divisions by powers of 2 -/
+
+/-- `Int.shl_mul_two_p`: `shl x y = mul x (repr (two_p (unsigned y)))`. -/
+theorem shl_mul_two_p (x y : Int32) :
+    shl x y = mul x (repr ((2 ^ y.toNat : Nat) : Int)) := by
+  show x <<< y = x * BitVec.ofInt 32 ((2 ^ y.toNat : Nat) : Int)
+  rw [BitVec.ofInt_natCast, BitVec.shiftLeft_eq' (x := x) (y := y),
+    BitVec.shiftLeft_eq_mul_twoPow]
+  congr 1
+  apply BitVec.eq_of_toNat_eq
+  rw [BitVec.toNat_twoPow, BitVec.toNat_ofNat]
+
+/-- `Int.shl_mul`: `shl x y = mul x (shl one y)`. -/
+theorem shl_mul (x y : Int32) : shl x y = mul x (shl one y) := by
+  show x <<< y = x * (1#32 <<< y)
+  rw [BitVec.shiftLeft_eq' (x := x) (y := y),
+    BitVec.shiftLeft_eq' (x := 1#32) (y := y),
+    BitVec.shiftLeft_eq_mul_twoPow]
+  rfl
+
+/-- `Int.is_power2`: `some (repr i)` when `unsigned x = 2^i`, else
+    `none`. (Coq uses `Z_is_power2`; here the power-of-two test is
+    `x.toNat = 2 ^ x.toNat.log2`.) -/
+def is_power2 (x : Int32) : Option Int32 :=
+  if x.toNat = 2 ^ x.toNat.log2 then some (repr (x.toNat.log2 : Int)) else none
+
+private theorem is_power2_sound (n logn : Int32) (h : is_power2 n = some logn) :
+    n.toNat = 2 ^ logn.toNat ∧ logn.toNat < 32 := by
+  unfold is_power2 at h
+  by_cases hp : n.toNat = 2 ^ n.toNat.log2
+  · rw [if_pos hp] at h
+    have hlog : n.toNat.log2 < 32 := by
+      cases Nat.lt_or_ge n.toNat.log2 32 with
+      | inl hk => exact hk
+      | inr hk =>
+        have h32 : (2 : Nat) ^ 32 ≤ 2 ^ n.toNat.log2 :=
+          Nat.pow_le_pow_right (by decide) hk
+        have := n.isLt
+        omega
+    have hlogn : logn = repr (n.toNat.log2 : Int) := (Option.some.inj h).symm
+    have htoNat : logn.toNat = n.toNat.log2 := by
+      rw [hlogn]
+      simp only [repr, BitVec.ofInt_natCast, BitVec.toNat_ofNat]
+      exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hlog (by decide))
+    rw [htoNat]
+    exact ⟨hp, hlog⟩
+  · rw [if_neg hp] at h
+    exact absurd h (by simp)
+
+/-- `Int.is_power2_rng`: the log is in `[0, wordsize)`. -/
+theorem is_power2_rng (n logn : Int32) (h : is_power2 n = some logn) :
+    0 ≤ unsigned logn ∧ unsigned logn < (wordsize : Int) := by
+  obtain ⟨-, hlt⟩ := is_power2_sound n logn h
+  show (0 : Int) ≤ (logn.toNat : Int) ∧ (logn.toNat : Int) < 32
+  omega
+
+/-- `Int.is_power2_range`: `ltu logn iwordsize = true`. -/
+theorem is_power2_range (n logn : Int32) (h : is_power2 n = some logn) :
+    ltu logn iwordsize = true := by
+  obtain ⟨-, hlt⟩ := is_power2_sound n logn h
+  show BitVec.ult logn iwordsize = true
+  rw [BitVec.ult_eq_decide]
+  have e : iwordsize.toNat = 32 := by decide
+  rw [e]
+  simpa using hlt
+
+/-- `Int.is_power2_correct`: `unsigned n = two_p (unsigned logn)`
+    (exponent in `Nat` form). -/
+theorem is_power2_correct (n logn : Int32) (h : is_power2 n = some logn) :
+    unsigned n = 2 ^ logn.toNat := by
+  obtain ⟨he, -⟩ := is_power2_sound n logn h
+  simp only [unsigned, he]
+  exact Int.natCast_pow 2 logn.toNat
+
+/-- `Int.is_power2_two_p`. -/
+theorem is_power2_two_p (n : Nat) (h : n < wordsize) :
+    is_power2 (repr ((2 ^ n : Nat) : Int)) = some (repr (n : Int)) := by
+  have h' : n < 32 := h
+  have ht : (repr ((2 ^ n : Nat) : Int)).toNat = 2 ^ n := by
+    simp only [repr, BitVec.ofInt_natCast, BitVec.toNat_ofNat]
+    exact Nat.mod_eq_of_lt ((Nat.pow_lt_pow_iff_right (by decide)).mpr h')
+  unfold is_power2
+  rw [ht, Nat.log2_two_pow]
+  simp
+
+/-- `Int.mul_pow2`: multiplication by a power of two is a left shift. -/
+theorem mul_pow2 (x n logn : Int32) (h : is_power2 n = some logn) :
+    mul x n = shl x logn := by
+  obtain ⟨he, hlt⟩ := is_power2_sound n logn h
+  rw [shl_mul_two_p]
+  congr 1
+  apply BitVec.eq_of_toNat_eq
+  simp only [repr, BitVec.ofInt_natCast, BitVec.toNat_ofNat]
+  rw [he]
+  exact (Nat.mod_eq_of_lt ((Nat.pow_lt_pow_iff_right (by decide)).mpr hlt)).symm
+
+-- TODO: `divu_pow2`, `divs_pow2`, `modu_and` — need `udiv`/`umod` by
+-- `twoPow` characterizations not present in core `BitVec`.
+
+/-- `Int.one_bits`: the (increasing) list of set bit positions, as
+    machine integers (Coq: `map repr (Z_one_bits wordsize (unsigned x) 0)`). -/
+def one_bits (x : Int32) : List Int32 :=
+  ((List.range wordsize).filter (fun j => testbit x j)).map
+    (fun j : Nat => repr (j : Int))
+
+/-- `Int.one_bits_range`: every element is a valid shift amount. -/
+theorem one_bits_range (x i : Int32) (h : i ∈ one_bits x) :
+    ltu i iwordsize = true := by
+  simp only [one_bits, List.mem_map, List.mem_filter, List.mem_range] at h
+  obtain ⟨j, ⟨hj, -⟩, rfl⟩ := h
+  show BitVec.ult (repr (j : Int)) iwordsize = true
+  rw [BitVec.ult_eq_decide]
+  have e : iwordsize.toNat = 32 := by decide
+  have hj' : j < 32 := hj
+  have ej : (repr (j : Int)).toNat = j := by
+    simp only [repr, BitVec.ofInt_natCast, BitVec.toNat_ofNat]
+    exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hj' (by decide))
+  rw [e, ej]
+  simpa using hj'
+
+-- TODO: `one_bits_decomp` (x is the sum of `shl one` over `one_bits x`) —
+-- needs the `Z_one_bits` summation theory.
+
+/-! ### Rotates — Integers.v `rol`, `ror`, `rolm`
+
+  CompCert rotates by `unsigned y mod zwordsize`; `BitVec.rotateLeft`/
+  `rotateRight` rotate by `r % w`, so rotating by `y.toNat` matches. -/
+
+/-- `Int.rol`: rotate left by `unsigned y mod wordsize`. -/
+def rol (x y : Int32) : Int32 := x.rotateLeft y.toNat
+/-- `Int.ror`: rotate right by `unsigned y mod wordsize`. -/
+def ror (x y : Int32) : Int32 := x.rotateRight y.toNat
+/-- `Int.rolm`: rotate left then mask. -/
+def rolm (x a m : Int32) : Int32 := and (rol x a) m
+
+/-- `Int.bits_rol`: Coq's `testbit x ((i - unsigned y) mod zwordsize)`,
+    with the subtraction shifted by `wordsize` to stay in `Nat`. -/
+theorem bits_rol (x y : Int32) (i : Nat) (h : i < wordsize) :
+    testbit (rol x y) i =
+      testbit x ((i + wordsize - y.toNat % wordsize) % wordsize) := by
+  have h' : i < 32 := h
+  show (x.rotateLeft y.toNat).getLsbD i =
+    x.getLsbD ((i + 32 - y.toNat % 32) % 32)
+  rw [BitVec.getLsbD_rotateLeft]
+  by_cases hc : i < y.toNat % 32
+  · simp only [hc, decide_true, cond_true]
+    congr 1
+    omega
+  · simp only [hc, decide_false, cond_false, h', decide_true, Bool.true_and]
+    congr 1
+    omega
+
+/-- `Int.bits_ror`. -/
+theorem bits_ror (x y : Int32) (i : Nat) (h : i < wordsize) :
+    testbit (ror x y) i = testbit x ((i + y.toNat) % wordsize) := by
+  have h' : i < 32 := h
+  show (x.rotateRight y.toNat).getLsbD i = x.getLsbD ((i + y.toNat) % 32)
+  rw [BitVec.getLsbD_rotateRight]
+  by_cases hc : i < 32 - y.toNat % 32
+  · simp only [hc, decide_true, cond_true]
+    congr 1
+    omega
+  · simp only [hc, decide_false, cond_false, h', decide_true, Bool.true_and]
+    congr 1
+    omega
+
+/-- `Int.rol_zero`. -/
+theorem rol_zero (x : Int32) : rol x zero = x := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp [rol, zero_def, hi]
+
+/-- `Int.rol_and`. -/
+theorem rol_and (x y n : Int32) :
+    rol (and x y) n = and (rol x n) (rol y n) := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp only [rol, and, BitVec.getLsbD_rotateLeft, BitVec.getLsbD_and]
+  by_cases hc : i < n.toNat % 32 <;> simp [hc, hi]
+
+/-- `Int.rol_or`. -/
+theorem rol_or (x y n : Int32) :
+    rol (or x y) n = or (rol x n) (rol y n) := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp only [rol, or, BitVec.getLsbD_rotateLeft, BitVec.getLsbD_or]
+  by_cases hc : i < n.toNat % 32 <;> simp [hc, hi]
+
+/-- `Int.rol_xor`. -/
+theorem rol_xor (x y n : Int32) :
+    rol (xor x y) n = xor (rol x n) (rol y n) := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp only [rol, xor, BitVec.getLsbD_rotateLeft, BitVec.getLsbD_xor]
+  by_cases hc : i < n.toNat % 32 <;> simp [hc, hi]
+
+/-- `Int.rol_rol` (Coq's `zwordsize ∣ modulus` hypothesis holds
+    outright at wordsize 32 and is dropped). -/
+theorem rol_rol (x n m : Int32) :
+    rol (rol x n) m = rol x (modu (add n m) iwordsize) := by
+  apply same_bits_eq
+  intro i hi
+  have hi' : i < 32 := hi
+  have hlt : (i + wordsize - m.toNat % wordsize) % wordsize < wordsize :=
+    Nat.mod_lt _ (by decide)
+  rw [bits_rol _ _ _ hi, bits_rol _ _ _ hlt, bits_rol _ _ _ hi]
+  have hm : (modu (add n m) iwordsize).toNat = (n.toNat + m.toNat) % 32 := by
+    show ((n + m) % iwordsize).toNat = _
+    rw [BitVec.toNat_umod, BitVec.toNat_add]
+    have e : iwordsize.toNat = 32 := by decide
+    rw [e]
+    omega
+  rw [hm]
+  simp only [wordsize]
+  congr 1
+  omega
+
+/-- `Int.rolm_zero`. -/
+theorem rolm_zero (x m : Int32) : rolm x zero m = and x m := by
+  rw [rolm, rol_zero]
+
+/-- `Int.rolm_rolm` (the `zwordsize ∣ modulus` hypothesis is dropped,
+    as in `rol_rol`). -/
+theorem rolm_rolm (x n1 m1 n2 m2 : Int32) :
+    rolm (rolm x n1 m1) n2 m2 =
+      rolm x (modu (add n1 n2) iwordsize) (and (rol m1 n2) m2) := by
+  unfold rolm
+  rw [rol_and, and_assoc, rol_rol]
+
+/-- `Int.or_rolm`. -/
+theorem or_rolm (x n m1 m2 : Int32) :
+    or (rolm x n m1) (rolm x n m2) = rolm x n (or m1 m2) := by
+  unfold rolm
+  exact (and_or_distrib (rol x n) m1 m2).symm
+
+-- TODO: `ror_rol`, `ror_rol_neg`, `or_ror`, `shl_rolm`, `shru_rolm` —
+-- straightforward from `bits_rol`/`bits_ror` but not needed yet.
+
+/-! ### Zero and sign extensions — Integers.v `zero_ext`, `sign_ext`
+
+  CompCert: `zero_ext n x = repr (Zzero_ext n (unsigned x))` and
+  `sign_ext n x = repr (Zsign_ext n (unsigned x))` with `n : Z`. Here
+  the width is a `Nat` and the definitions go through `BitVec`:
+  truncating to `n` bits and re-extending to 32 (zero- resp. sign-
+  extending) computes exactly `Zzero_ext`/`Zsign_ext`. -/
+
+/-- `Int.zero_ext`: clear all bits at and above `n`. -/
+def zero_ext (n : Nat) (x : Int32) : Int32 := (x.setWidth n).setWidth 32
+
+/-- `Int.sign_ext`: replicate bit `n - 1` into all bits at and above
+    `n` (meaningful for `0 < n`). -/
+def sign_ext (n : Nat) (x : Int32) : Int32 := (x.setWidth n).signExtend 32
+
+/-- `Int.bits_zero_ext` (unconditional: both sides are `false` at and
+    above the wordsize). -/
+theorem bits_zero_ext (n : Nat) (x : Int32) (i : Nat) :
+    testbit (zero_ext n x) i = if i < n then testbit x i else false := by
+  show ((x.setWidth n).setWidth 32).getLsbD i =
+    if i < n then x.getLsbD i else false
+  simp only [BitVec.getLsbD_setWidth]
+  by_cases hn : i < n
+  · rw [if_pos hn]
+    by_cases hw : i < 32
+    · simp [hn, hw]
+    · have hx : x.getLsbD i = false := BitVec.getLsbD_of_ge x i (by omega)
+      simp [hn, hw, hx]
+  · rw [if_neg hn]
+    simp [hn]
+
+/-- `Int.bits_sign_ext` (Coq has no positivity hypothesis because
+    `Zsign_ext` is defined for all `n`; the `BitVec` route needs
+    `0 < n` for the replicated bit `n - 1` to exist). -/
+theorem bits_sign_ext (n : Nat) (x : Int32) (i : Nat)
+    (hi : i < wordsize) (hn : 0 < n) :
+    testbit (sign_ext n x) i = testbit x (if i < n then i else n - 1) := by
+  have hi' : i < 32 := hi
+  show ((x.setWidth n).signExtend 32).getLsbD i =
+    x.getLsbD (if i < n then i else n - 1)
+  rw [BitVec.getLsbD_signExtend]
+  simp only [BitVec.getLsbD_setWidth, BitVec.msb_eq_getLsbD_last,
+    BitVec.getLsbD_setWidth]
+  by_cases hc : i < n
+  · rw [if_pos hc, if_pos hc]
+    simp [hi', hc]
+  · rw [if_neg hc, if_neg hc]
+    have hd : n - 1 < n := by omega
+    simp [hi', hd]
+
+/-- `Int.zero_ext_above`: extension wider than the word is the identity. -/
+theorem zero_ext_above (n : Nat) (x : Int32) (h : wordsize ≤ n) :
+    zero_ext n x = x := by
+  have h' : 32 ≤ n := h
+  apply same_bits_eq
+  intro i hi
+  have hi' : i < 32 := hi
+  rw [bits_zero_ext, if_pos (by omega : i < n)]
+
+/-- `Int.zero_ext_below` (Coq: for `n ≤ 0`; in `Nat`, `n = 0`). -/
+theorem zero_ext_below (x : Int32) : zero_ext 0 x = zero := by
+  apply same_bits_eq
+  intro i _
+  rw [bits_zero_ext, if_neg (by omega), bits_zero]
+
+/-- `Int.sign_ext_above`. -/
+theorem sign_ext_above (n : Nat) (x : Int32) (h : wordsize ≤ n) :
+    sign_ext n x = x := by
+  have h' : 32 ≤ n := h
+  apply same_bits_eq
+  intro i hi
+  have hi' : i < 32 := hi
+  rw [bits_sign_ext n x i hi (by omega), if_pos (by omega : i < n)]
+
+/-- `Int.sign_ext_below` (Coq: for `n ≤ 0`; in `Nat`, `n = 0`). -/
+theorem sign_ext_below (x : Int32) : sign_ext 0 x = zero := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp [sign_ext, zero_def, BitVec.getLsbD_signExtend,
+    BitVec.msb_eq_getLsbD_last]
+
+/-- `Int.zero_ext_and`: zero-extension is masking with `2^n - 1`. -/
+theorem zero_ext_and (n : Nat) (x : Int32) :
+    zero_ext n x = and x (repr ((2 ^ n - 1 : Nat) : Int)) := by
+  apply same_bits_eq
+  intro i hi
+  have hi' : i < 32 := hi
+  rw [bits_zero_ext, bits_and]
+  have hm : testbit (repr ((2 ^ n - 1 : Nat) : Int)) i = decide (i < n) := by
+    show (BitVec.ofInt 32 ((2 ^ n - 1 : Nat) : Int)).getLsbD i = decide (i < n)
+    rw [BitVec.ofInt_natCast, BitVec.getLsbD_ofNat]
+    simp [Nat.testBit_two_pow_sub_one, hi']
+  rw [hm]
+  by_cases hc : i < n
+  · rw [if_pos hc]
+    simp [hc]
+  · rw [if_neg hc]
+    simp [hc]
+
+/-- `Int.zero_ext_mod` (unconditional here: for `n ≥ wordsize` both
+    sides are `unsigned x`). -/
+theorem zero_ext_mod (n : Nat) (x : Int32) :
+    unsigned (zero_ext n x) = unsigned x % ((2 : Int) ^ n) := by
+  have h1 : x.toNat % 2 ^ n < 2 ^ 32 :=
+    Nat.lt_of_le_of_lt (Nat.mod_le _ _) x.isLt
+  show (((x.setWidth n).setWidth 32).toNat : Int) =
+    (x.toNat : Int) % (2 : Int) ^ n
+  rw [BitVec.toNat_setWidth, BitVec.toNat_setWidth, Nat.mod_eq_of_lt h1,
+    Int.natCast_emod, Int.natCast_pow]
+  rfl
+
+/-- `Int.zero_ext_widen`. -/
+theorem zero_ext_widen (x : Int32) (n n' : Nat) (h : n ≤ n') :
+    zero_ext n' (zero_ext n x) = zero_ext n x := by
+  apply same_bits_eq
+  intro i _
+  rw [bits_zero_ext, bits_zero_ext]
+  by_cases c1 : i < n
+  · rw [if_pos c1, if_pos (by omega : i < n')]
+  · rw [if_neg c1]
+    by_cases c2 : i < n'
+    · rw [if_pos c2]
+    · rw [if_neg c2]
+
+/-- `Int.sign_ext_widen`. -/
+theorem sign_ext_widen (x : Int32) (n n' : Nat) (h1 : 0 < n) (h2 : n ≤ n') :
+    sign_ext n' (sign_ext n x) = sign_ext n x := by
+  apply same_bits_eq
+  intro i hi
+  have hi' : i < 32 := hi
+  have hj : (if i < n' then i else n' - 1) < 32 := by split <;> omega
+  rw [bits_sign_ext n' (sign_ext n x) i hi (by omega),
+    bits_sign_ext n x _ hj h1, bits_sign_ext n x i hi h1]
+  congr 1
+  by_cases c1 : i < n'
+  · rw [if_pos c1]
+  · rw [if_neg c1]
+    rw [if_neg (by omega : ¬ i < n)]
+    by_cases c2 : n' - 1 < n
+    · rw [if_pos c2]
+      omega
+    · rw [if_neg c2]
+
+/-- `Int.sign_zero_ext_widen`. -/
+theorem sign_zero_ext_widen (x : Int32) (n n' : Nat) (h : n < n') :
+    sign_ext n' (zero_ext n x) = zero_ext n x := by
+  apply same_bits_eq
+  intro i hi
+  have hi' : i < 32 := hi
+  rw [bits_sign_ext n' (zero_ext n x) i hi (by omega),
+    bits_zero_ext, bits_zero_ext]
+  by_cases c1 : i < n'
+  · rw [if_pos c1]
+  · rw [if_neg c1, if_neg (by omega : ¬ n' - 1 < n),
+      if_neg (by omega : ¬ i < n)]
+
+/-- `Int.zero_ext_narrow`. -/
+theorem zero_ext_narrow (x : Int32) (n n' : Nat) (h : n ≤ n') :
+    zero_ext n (zero_ext n' x) = zero_ext n x := by
+  apply same_bits_eq
+  intro i _
+  rw [bits_zero_ext, bits_zero_ext, bits_zero_ext]
+  by_cases c1 : i < n
+  · rw [if_pos c1, if_pos c1, if_pos (by omega : i < n')]
+  · rw [if_neg c1, if_neg c1]
+
+/-- `Int.sign_ext_narrow`. -/
+theorem sign_ext_narrow (x : Int32) (n n' : Nat) (h1 : 0 < n) (h2 : n ≤ n') :
+    sign_ext n (sign_ext n' x) = sign_ext n x := by
+  apply same_bits_eq
+  intro i hi
+  have hi' : i < 32 := hi
+  have hj : (if i < n then i else n - 1) < 32 := by split <;> omega
+  rw [bits_sign_ext n (sign_ext n' x) i hi h1,
+    bits_sign_ext n' x _ hj (by omega), bits_sign_ext n x i hi h1]
+  by_cases c1 : i < n
+  · rw [if_pos c1, if_pos (by omega : i < n')]
+  · rw [if_neg c1, if_pos (by omega : n - 1 < n')]
+
+/-- `Int.zero_sign_ext_narrow`. -/
+theorem zero_sign_ext_narrow (x : Int32) (n n' : Nat) (_h1 : 0 < n)
+    (h2 : n ≤ n') :
+    zero_ext n (sign_ext n' x) = zero_ext n x := by
+  apply same_bits_eq
+  intro i hi
+  have hi' : i < 32 := hi
+  rw [bits_zero_ext, bits_zero_ext]
+  by_cases c1 : i < n
+  · rw [if_pos c1, if_pos c1, bits_sign_ext n' x i hi (by omega),
+      if_pos (by omega : i < n')]
+  · rw [if_neg c1, if_neg c1]
+
+/-- `Int.zero_ext_idem`. -/
+theorem zero_ext_idem (n : Nat) (x : Int32) :
+    zero_ext n (zero_ext n x) = zero_ext n x :=
+  zero_ext_widen x n n (Nat.le_refl n)
+
+/-- `Int.sign_ext_idem`. -/
+theorem sign_ext_idem (n : Nat) (x : Int32) (h : 0 < n) :
+    sign_ext n (sign_ext n x) = sign_ext n x :=
+  sign_ext_widen x n n h (Nat.le_refl n)
+
+/-- `Int.sign_ext_zero_ext`. -/
+theorem sign_ext_zero_ext (n : Nat) (x : Int32) (h : 0 < n) :
+    sign_ext n (zero_ext n x) = sign_ext n x := by
+  apply same_bits_eq
+  intro i hi
+  have hi' : i < 32 := hi
+  rw [bits_sign_ext n (zero_ext n x) i hi h, bits_sign_ext n x i hi h,
+    bits_zero_ext]
+  by_cases c1 : i < n
+  · rw [if_pos c1, if_pos c1]
+  · rw [if_neg c1, if_pos (by omega : n - 1 < n)]
+
+/-- `Int.zero_ext_sign_ext`. -/
+theorem zero_ext_sign_ext (n : Nat) (x : Int32) (h : 0 < n) :
+    zero_ext n (sign_ext n x) = zero_ext n x :=
+  zero_sign_ext_narrow x n n h (Nat.le_refl n)
+
+/-- `Int.sign_ext_equal_if_zero_equal`. -/
+theorem sign_ext_equal_if_zero_equal (n : Nat) (x y : Int32) (h : 0 < n)
+    (heq : zero_ext n x = zero_ext n y) : sign_ext n x = sign_ext n y := by
+  rw [← sign_ext_zero_ext n x h, ← sign_ext_zero_ext n y h, heq]
+
+/-- `Int.zero_ext_shru_shl`: zero-extension via shift up then logical
+    shift down. -/
+theorem zero_ext_shru_shl (n : Nat) (x : Int32) (h1 : 0 < n)
+    (h2 : n < wordsize) :
+    zero_ext n x =
+      shru (shl x (repr ((wordsize - n : Nat) : Int)))
+           (repr ((wordsize - n : Nat) : Int)) := by
+  have h2' : n < 32 := h2
+  have hyt : (repr ((wordsize - n : Nat) : Int)).toNat = 32 - n := by
+    simp only [repr, BitVec.ofInt_natCast, BitVec.toNat_ofNat]
+    exact Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.sub_le _ _) (by decide))
+  apply same_bits_eq
+  intro i hi
+  have hi' : i < 32 := hi
+  rw [bits_zero_ext, bits_shru _ _ _ hi, hyt]
+  by_cases hc : i + (32 - n) < wordsize
+  · have hc32 : i + (32 - n) < 32 := hc
+    rw [if_pos hc, bits_shl x _ _ hc, hyt,
+      if_neg (by omega : ¬ i + (32 - n) < 32 - n),
+      if_pos (by omega : i < n)]
+    congr 1
+    omega
+  · have hc32 : ¬ i + (32 - n) < 32 := hc
+    rw [if_neg hc, if_neg (by omega : ¬ i < n)]
+
+/-- `Int.sign_ext_shr_shl`: sign-extension via shift up then arithmetic
+    shift down. -/
+theorem sign_ext_shr_shl (n : Nat) (x : Int32) (h1 : 0 < n)
+    (h2 : n < wordsize) :
+    sign_ext n x =
+      shr (shl x (repr ((wordsize - n : Nat) : Int)))
+          (repr ((wordsize - n : Nat) : Int)) := by
+  have h2' : n < 32 := h2
+  have hyt : (repr ((wordsize - n : Nat) : Int)).toNat = 32 - n := by
+    simp only [repr, BitVec.ofInt_natCast, BitVec.toNat_ofNat]
+    exact Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.sub_le _ _) (by decide))
+  apply same_bits_eq
+  intro i hi
+  have hi' : i < 32 := hi
+  rw [bits_sign_ext n x i hi h1, bits_shr _ _ _ hi, hyt]
+  by_cases hc : i + (32 - n) < wordsize
+  · have hc32 : i + (32 - n) < 32 := hc
+    rw [if_pos hc, bits_shl x _ _ hc, hyt,
+      if_neg (by omega : ¬ i + (32 - n) < 32 - n),
+      if_pos (by omega : i < n)]
+    congr 1
+    omega
+  · have hc32 : ¬ i + (32 - n) < 32 := hc
+    rw [if_neg hc, bits_shl x _ _ (by decide : wordsize - 1 < wordsize), hyt,
+      if_neg (show ¬ wordsize - 1 < 32 - n by
+        show ¬ (32 : Nat) - 1 < 32 - n; omega),
+      if_neg (by omega : ¬ i < n)]
+    congr 1
+    show n - 1 = (32 : Nat) - 1 - (32 - n)
+    omega
+
+/-! ### Properties of comparisons -/
+
+/-- `Int.negate_cmp`: `cmp (negate_comparison c) x y = !(cmp c x y)`. -/
+theorem negate_cmp (c : Comparison) (x y : Int32) :
+    cmp (negateComparison c) x y = !(cmp c x y) := by
+  cases c <;> simp [cmp, negateComparison]
+
+/-- `Int.negate_cmpu`: `cmpu (negate_comparison c) x y = !(cmpu c x y)`. -/
+theorem negate_cmpu (c : Comparison) (x y : Int32) :
+    cmpu (negateComparison c) x y = !(cmpu c x y) := by
+  cases c <;> simp [cmpu, negateComparison]
+
+/-- `Int.swap_cmp`: `cmp (swap_comparison c) x y = cmp c y x`. -/
+theorem swap_cmp (c : Comparison) (x y : Int32) :
+    cmp (swapComparison c) x y = cmp c y x := by
+  cases c <;> simp [cmp, swapComparison, eq_sym x y]
+
+/-- `Int.swap_cmpu`: `cmpu (swap_comparison c) x y = cmpu c y x`. -/
+theorem swap_cmpu (c : Comparison) (x y : Int32) :
+    cmpu (swapComparison c) x y = cmpu c y x := by
+  cases c <;> simp [cmpu, swapComparison, eq_sym x y]
+
+end I32
+
+/-! ## 64-bit machine integers — Integers.v module `Int64`
+  (`Make(Wordsize_64)` plus the specific 64-bit additions).
+
+  Only the core is replicated: parameters, coercions, the operations,
+  and the main algebraic laws. CompCert obtains all of these by functor
+  instantiation; here the (short) proofs are duplicated at width 64,
+  which keeps every `BitVec` lemma directly applicable. -/
+
+namespace I64
+
+/-! ### Parameters — `Int64.wordsize`, `Int64.modulus`, ... -/
+
+/-- `Int64.wordsize`. -/
+def wordsize : Nat := 64
+/-- `Int64.modulus` = 2^64. -/
+def modulus : Int := 18446744073709551616
+/-- `Int64.half_modulus` = 2^63. -/
+def half_modulus : Int := 9223372036854775808
+/-- `Int64.max_unsigned` = 2^64 - 1. -/
+def max_unsigned : Int := 18446744073709551615
+/-- `Int64.max_signed` = 2^63 - 1. -/
+def max_signed : Int := 9223372036854775807
+/-- `Int64.min_signed` = -2^63. -/
+def min_signed : Int := -9223372036854775808
+
+/-- `Int64.modulus_power`. -/
+theorem modulus_power : modulus = 2 ^ wordsize := by decide
+/-- `Int64.half_modulus_modulus`. -/
+theorem half_modulus_modulus : modulus = 2 * half_modulus := by decide
+
+/-! ### Representation — `Int64.repr`, `unsigned`, `signed` -/
+
+/-- `Int64.repr`. -/
+def repr (x : Int) : Int64 := BitVec.ofInt 64 x
+/-- `Int64.unsigned`. -/
+def unsigned (x : Int64) : Int := (x.toNat : Int)
+/-- `Int64.signed`. -/
+def signed (x : Int64) : Int := x.toInt
+
+/-- `Int64.zero`. -/
+def zero : Int64 := repr 0
+/-- `Int64.one`. -/
+def one : Int64 := repr 1
+/-- `Int64.mone`. -/
+def mone : Int64 := repr (-1)
+/-- `Int64.iwordsize`. -/
+def iwordsize : Int64 := repr 64
+
+/-- Normalization: `zero` is `BitVec` zero. -/
+theorem zero_def : zero = 0#64 := rfl
+/-- Normalization: `one` is `BitVec` one. -/
+theorem one_def : one = 1#64 := rfl
+/-- Normalization: `mone` is `BitVec` minus-one. -/
+theorem mone_def : mone = -(1#64) := by decide
+/-- Normalization: `mone` is the all-ones bitvector. -/
+theorem mone_allOnes : mone = BitVec.allOnes 64 := by decide
+
+/-! ### Operations — Integers.v definitions at wordsize 64 -/
+
+/-- `Int64.eq`. -/
+def eq (x y : Int64) : Bool := x == y
+/-- `Int64.lt`: signed less-than. -/
+def lt (x y : Int64) : Bool := BitVec.slt x y
+/-- `Int64.ltu`: unsigned less-than. -/
+def ltu (x y : Int64) : Bool := BitVec.ult x y
+
+/-- `Int64.neg`. -/
+def neg (x : Int64) : Int64 := -x
+/-- `Int64.add`. -/
+def add (x y : Int64) : Int64 := x + y
+/-- `Int64.sub`. -/
+def sub (x y : Int64) : Int64 := x - y
+/-- `Int64.mul`. -/
+def mul (x y : Int64) : Int64 := x * y
+/-- `Int64.divs` (signed division, rounds toward zero). -/
+def divs (x y : Int64) : Int64 := BitVec.sdiv x y
+/-- `Int64.mods` (signed remainder, sign of the dividend). -/
+def mods (x y : Int64) : Int64 := BitVec.srem x y
+/-- `Int64.divu`. -/
+def divu (x y : Int64) : Int64 := x / y
+/-- `Int64.modu`. -/
+def modu (x y : Int64) : Int64 := x % y
+
+/-- `Int64.and`. -/
+def and (x y : Int64) : Int64 := x &&& y
+/-- `Int64.or`. -/
+def or (x y : Int64) : Int64 := x ||| y
+/-- `Int64.xor`. -/
+def xor (x y : Int64) : Int64 := x ^^^ y
+/-- `Int64.not`. -/
+def not (x : Int64) : Int64 := xor x mone
+
+/-- `Int64.shl`. -/
+def shl (x y : Int64) : Int64 := x <<< y
+/-- `Int64.shru`. -/
+def shru (x y : Int64) : Int64 := x >>> y
+/-- `Int64.shr`. -/
+def shr (x y : Int64) : Int64 := BitVec.sshiftRight' x y
+
+/-! ### Coercion properties -/
+
+/-- `Int64.unsigned_range`. -/
+theorem unsigned_range (i : Int64) : 0 ≤ unsigned i ∧ unsigned i < modulus := by
+  have h := i.isLt
+  have e : (2 : Nat) ^ 64 = 18446744073709551616 := by decide
+  simp only [unsigned, modulus]
+  omega
+
+/-- `Int64.unsigned_range_2`. -/
+theorem unsigned_range_2 (i : Int64) :
+    0 ≤ unsigned i ∧ unsigned i ≤ max_unsigned := by
+  have h := unsigned_range i
+  simp only [modulus] at h
+  simp only [max_unsigned]
+  omega
+
+/-- `Int64.signed_range`. -/
+theorem signed_range (i : Int64) :
+    min_signed ≤ signed i ∧ signed i ≤ max_signed := by
+  have h1 := BitVec.le_toInt i
+  have h2 := BitVec.toInt_lt (x := i)
+  have e : (2 : Int) ^ (64 - 1) = 9223372036854775808 := by decide
+  simp only [signed, min_signed, max_signed]
+  omega
+
+/-- `Int64.repr_unsigned`. -/
+theorem repr_unsigned (i : Int64) : repr (unsigned i) = i := by
+  simp [repr, unsigned, BitVec.ofNat_toNat]
+
+/-- `Int64.repr_signed`. -/
+theorem repr_signed (i : Int64) : repr (signed i) = i :=
+  BitVec.ofInt_toInt
+
+/-- `Int64.unsigned_repr_eq`. -/
+theorem unsigned_repr_eq (x : Int) : unsigned (repr x) = x % modulus := by
+  simp only [unsigned, repr, BitVec.toNat_ofInt]
+  have e : (((2 : Nat) ^ 64 : Nat) : Int) = modulus := by decide
+  rw [e]
+  simp only [modulus]
+  omega
+
+/-- `Int64.unsigned_repr`. -/
+theorem unsigned_repr (z : Int) (h1 : 0 ≤ z) (h2 : z ≤ max_unsigned) :
+    unsigned (repr z) = z := by
+  rw [unsigned_repr_eq]
+  simp only [max_unsigned] at h2
+  simp only [modulus]
+  omega
+
+/-- `Int64.signed_repr`. -/
+theorem signed_repr (z : Int) (h1 : min_signed ≤ z) (h2 : z ≤ max_signed) :
+    signed (repr z) = z := by
+  refine BitVec.toInt_ofInt_eq_self (by decide) ?_ ?_ <;>
+  · simp only [min_signed, max_signed] at h1 h2
+    have e : (2 : Int) ^ (64 - 1) = 9223372036854775808 := by decide
+    omega
+
+/-- `Int64.unsigned_zero`. -/
+theorem unsigned_zero : unsigned zero = 0 := by decide
+/-- `Int64.unsigned_one`. -/
+theorem unsigned_one : unsigned one = 1 := by decide
+/-- `Int64.unsigned_mone`. -/
+theorem unsigned_mone : unsigned mone = modulus - 1 := by decide
+/-- `Int64.signed_zero`. -/
+theorem signed_zero : signed zero = 0 := by decide
+/-- `Int64.signed_mone`. -/
+theorem signed_mone : signed mone = -1 := by decide
+/-- `Int64.one_not_zero`. -/
+theorem one_not_zero : one ≠ zero := by decide
+
+/-! ### Main algebraic laws (functor-instantiated in CompCert) -/
+
+/-- `Int64.add_commut`. -/
+theorem add_commut (x y : Int64) : add x y = add y x := BitVec.add_comm x y
+/-- `Int64.add_zero`. -/
+theorem add_zero (x : Int64) : add x zero = x := BitVec.add_zero x
+/-- `Int64.add_zero_l`. -/
+theorem add_zero_l (x : Int64) : add zero x = x := BitVec.zero_add x
+/-- `Int64.add_assoc`. -/
+theorem add_assoc (x y z : Int64) : add (add x y) z = add x (add y z) :=
+  BitVec.add_assoc x y z
+/-- `Int64.add_neg_zero`. -/
+theorem add_neg_zero (x : Int64) : add x (neg x) = zero := BitVec.add_right_neg x
+
+/-- `Int64.neg_repr`. -/
+theorem neg_repr (z : Int) : neg (repr z) = repr (-z) :=
+  (BitVec.ofInt_neg (w := 64) (n := z)).symm
+/-- `Int64.neg_zero`. -/
+theorem neg_zero : neg zero = zero := by decide
+/-- `Int64.neg_involutive`. -/
+theorem neg_involutive (x : Int64) : neg (neg x) = x := BitVec.neg_neg
+/-- `Int64.neg_add_distr`. -/
+theorem neg_add_distr (x y : Int64) : neg (add x y) = add (neg x) (neg y) := by
+  show -(x + y) = -x + -y
+  rw [BitVec.neg_add, BitVec.sub_eq_add_neg]
+
+/-- `Int64.sub_zero_l`. -/
+theorem sub_zero_l (x : Int64) : sub x zero = x := BitVec.sub_zero x
+/-- `Int64.sub_zero_r`. -/
+theorem sub_zero_r (x : Int64) : sub zero x = neg x := BitVec.zero_sub x
+/-- `Int64.sub_add_opp`. -/
+theorem sub_add_opp (x y : Int64) : sub x y = add x (neg y) :=
+  BitVec.sub_eq_add_neg x y
+/-- `Int64.sub_idem`. -/
+theorem sub_idem (x : Int64) : sub x x = zero := BitVec.sub_self x
+
+/-- `Int64.mul_commut`. -/
+theorem mul_commut (x y : Int64) : mul x y = mul y x := BitVec.mul_comm x y
+/-- `Int64.mul_zero`. -/
+theorem mul_zero (x : Int64) : mul x zero = zero := BitVec.mul_zero
+/-- `Int64.mul_one`. -/
+theorem mul_one (x : Int64) : mul x one = x := BitVec.mul_one x
+/-- `Int64.mul_assoc`. -/
+theorem mul_assoc (x y z : Int64) : mul (mul x y) z = mul x (mul y z) :=
+  BitVec.mul_assoc x y z
+/-- `Int64.mul_add_distr_l`. -/
+theorem mul_add_distr_l (x y z : Int64) :
+    mul (add x y) z = add (mul x z) (mul y z) := BitVec.add_mul
+/-- `Int64.mul_add_distr_r`. -/
+theorem mul_add_distr_r (x y z : Int64) :
+    mul x (add y z) = add (mul x y) (mul x z) := BitVec.mul_add
+/-- `Int64.mul_mone`. -/
+theorem mul_mone (x : Int64) : mul x mone = neg x := by
+  rw [mone_def]
+  show x * -(1#64) = -x
+  rw [BitVec.mul_neg, BitVec.mul_one]
+
+/-- `Int64.divu_one`. -/
+theorem divu_one (x : Int64) : divu x one = x := BitVec.udiv_one
+/-- `Int64.modu_one`. -/
+theorem modu_one (x : Int64) : modu x one = zero := BitVec.umod_one
+/-- `Int64.divs_one`. -/
+theorem divs_one (x : Int64) : divs x one = x := BitVec.sdiv_one
+
+/-- Normalization: `not` is `BitVec` complement (cf. I32 `not_def`). -/
+theorem not_def (x : Int64) : not x = ~~~x := by
+  show x ^^^ mone = ~~~x
+  rw [mone_allOnes, BitVec.xor_allOnes]
+/-- `Int64.not_involutive`. -/
+theorem not_involutive (x : Int64) : not (not x) = x := by
+  rw [not_def, not_def, BitVec.not_not]
+
+/-! ### Decomposing 64-bit integers into 32-bit halves —
+  Integers.v `Int64.loword`, `Int64.hiword`, `Int64.ofwords`.
+
+  CompCert: `loword n = Int.repr (unsigned n)`,
+  `hiword n = Int.repr (unsigned (shru n (repr 32)))`,
+  `ofwords hi lo = or (shl (repr (Int.unsigned hi)) (repr 32))
+                      (repr (Int.unsigned lo))`.
+  `BitVec.setWidth` computes exactly these `repr`-of-`unsigned`
+  conversions (truncation resp. zero-extension). -/
+
+/-- `Int64.loword`: the low 32-bit half. -/
+def loword (n : Int64) : Int32 := BitVec.setWidth 32 n
+
+/-- `Int64.hiword`: the high 32-bit half. -/
+def hiword (n : Int64) : Int32 := BitVec.setWidth 32 (n >>> (32 : Nat))
+
+/-- `Int64.ofwords`: assemble a 64-bit integer from two 32-bit halves. -/
+def ofwords (hi lo : Int32) : Int64 :=
+  (BitVec.setWidth 64 hi) <<< (32 : Nat) ||| BitVec.setWidth 64 lo
+
+/-- `Int64.lo_ofwords`. -/
+theorem lo_ofwords (hi lo : Int32) : loword (ofwords hi lo) = lo := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro i h
+  have h32 : i < 32 := h
+  simp [loword, ofwords, h32]
+
+/-- `Int64.hi_ofwords`. -/
+theorem hi_ofwords (hi lo : Int32) : hiword (ofwords hi lo) = hi := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro i h
+  have h32 : i < 32 := h
+  have e1 : ¬ (32 + i < 32) := by omega
+  have e2 : 32 + i < 64 := by omega
+  have e3 : 32 + i - 32 = i := by omega
+  simp [hiword, ofwords, h32, e1, e2, e3]
+
+/-- `Int64.ofwords_recompose`. -/
+theorem ofwords_recompose (n : Int64) : ofwords (hiword n) (loword n) = n := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro i h
+  have h64 : i < 64 := h
+  by_cases hc : i < 32
+  · simp [ofwords, hiword, loword, hc, h64]
+  · have e1 : i - 32 < 32 := by omega
+    have e2 : 32 + (i - 32) = i := by omega
+    simp [ofwords, hiword, loword, hc, h64, e1, e2]
+
+-- TODO: `ofwords_add` (`ofwords hi lo = repr (unsigned hi * 2^32 +
+-- unsigned lo)`) and the `decompose_*` arithmetic theorems.
+
+end I64
+
+end LCC
