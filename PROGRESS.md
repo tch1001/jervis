@@ -55,15 +55,17 @@ Common/Memory (full pre-injection theory, import enabled), Lib/Integers ext
 Values' I32.mulhs/mulhu gap-fill absorbed), Common/Switch, Common/Unityping,
 Lib/UnionFind (well-founded find/compress).
 
-**WAVE 5 IN FLIGHT** (agents launched 2026-07-29):
+**WAVE 5 IN FLIGHT** (agents launched 2026-07-29; 3/5 landed):
 1. Common/Linking.lean — common/Linking.v (936 l), deps all green. UNBLOCKS
-   Globalenvs.
-2. LCC/Lib/BoolEqual.lean + LCC/Lib/Decidableplus.lean — tiny lib files,
-   dep of x86/Machregs later.
-3. Backend/Registers.lean — backend/Registers.v (99 l).
+   Globalenvs. **STILL RUNNING.**
+2. LCC/Lib/BoolEqual.lean + LCC/Lib/Decidableplus.lean — DONE, green,
+   committed `af7063d` (docs/progress/BoolEqualDecidableplus.md).
+3. Backend/Registers.lean — DONE, green, committed `2c6561c`
+   (docs/progress/Registers.md; Regset dropped, TODO(fset)).
 4. Backend/Kildall.lean — backend/Kildall.v (1645 l), dataflow framework;
-   deps (Coqlib/Iteration/Maps/Lattice) all ported.
-5. Lib/Builtins0/1 + Common/Builtins — needed by Events.
+   deps (Coqlib/Iteration/Maps/Lattice) all ported. **STILL RUNNING.**
+5. Lib/Builtins0/1 + Common/Builtins — DONE, green, committed `cb12edd`
+   (docs/progress/Builtins.md; zero TODOs).
 
 Wave 6 (launch when Linking lands): **Globalenvs.v** (needs Linking, Memory,
 Values, AST + Archi stub — keep using the stub in AST.lean for now; a proper
