@@ -10,6 +10,7 @@ import LCC.Lib.Integers
 import LCC.Common.AST
 import LCC.Common.Values
 import LCC.Common.Memdata
+import LCC.Common.Memory
 import LCC.Flocq.Binary
 import LCC.Flocq.Bits
 import LCC.Flocq.Round

@@ -237,8 +237,16 @@ def to_bits (f : Float) : Int64 := Flocq.bits_of_b64 f
 /-- Floats.v `Float.of_bits := b64_of_bits (Int64.unsigned b)`. -/
 def of_bits (b : Int64) : Float := Flocq.b64_of_bits b
 
--- TODO(flocq-strategy): `Float.of_to_bits` / `Float.to_of_bits` follow from the
--- Bits.lean round-trip theorems once those are proved.
+/-- Floats.v `Float.of_to_bits`: `of_bits (to_bits f) = f`.  (In Coq this goes
+    through `Int64.unsigned_repr` + `binary_float_of_bits_of_binary_float`;
+    the `BitVec` bridge is inside `Flocq.b64_of_bits_of_b64`.) -/
+theorem of_to_bits (f : Float) : of_bits (to_bits f) = f :=
+  Flocq.b64_of_bits_of_b64 f
+
+/-- Floats.v `Float.to_of_bits`: `to_bits (of_bits b) = b`.  (Coq:
+    `bits_of_binary_float_of_bits` + `Int64.repr_unsigned`.) -/
+theorem to_of_bits (b : Int64) : to_bits (of_bits b) = b :=
+  Flocq.bits_of_b64_of_bits b
 
 /-- Floats.v `Float.cmp_swap`. -/
 theorem cmp_swap (c : Comparison) (x y : Float) :
@@ -444,6 +452,14 @@ def to_bits (f : Float32') : Int32 := Flocq.bits_of_b32 f
 
 /-- Floats.v `Float32.of_bits := b32_of_bits (Int.unsigned b)`. -/
 def of_bits (b : Int32) : Float32' := Flocq.b32_of_bits b
+
+/-- Floats.v `Float32.of_to_bits`: `of_bits (to_bits f) = f`. -/
+theorem of_to_bits (f : Float32') : of_bits (to_bits f) = f :=
+  Flocq.b32_of_bits_of_b32 f
+
+/-- Floats.v `Float32.to_of_bits`: `to_bits (of_bits b) = b`. -/
+theorem to_of_bits (b : Int32) : to_bits (of_bits b) = b :=
+  Flocq.bits_of_b32_of_bits b
 
 /-- Floats.v `Float32.cmp_swap`. -/
 theorem cmp_swap (c : Comparison) (x y : Float32') :

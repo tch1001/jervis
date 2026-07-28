@@ -80,6 +80,152 @@ abbrev Int16 := BitVec 16
 /-- CompCert `Byte.int` (functor at `Wordsize_8`). -/
 abbrev Byte := BitVec 8
 
+/-! ## Private helpers (no Integers.v counterparts)
+
+  Generic `Nat`/`Int`/`BitVec` facts shared by the `I32` and `I64`
+  instantiations below. Coq proves the corresponding facts with the
+  `Zdiv`/`Zbits` libraries; here they are derived from core Lean. -/
+
+/-- Masking with `2^k - 1` is reduction modulo `2^k` (Coq
+    `Ztestbit_mod_two_p` + `Ztestbit_two_p_m1`, on `Nat`). -/
+private theorem nat_and_two_pow_sub_one (a k : Nat) :
+    a &&& (2 ^ k - 1) = a % 2 ^ k := by
+  apply Nat.eq_of_testBit_eq
+  intro i
+  rw [Nat.testBit_and, Nat.testBit_two_pow_sub_one, Nat.testBit_mod_two_pow,
+    Bool.and_comm]
+
+/-- `(2^w - 1) / 2^(w-k) = 2^k - 1`: shifting the all-ones word right
+    by `w - k` leaves the low `k` bits set. -/
+private theorem two_pow_sub_one_div (w k : Nat) (hk : k ≤ w) :
+    (2 ^ w - 1) / 2 ^ (w - k) = 2 ^ k - 1 := by
+  have hA : (2 : Nat) ^ (w - k) * 2 ^ k = 2 ^ w := by
+    rw [← Nat.pow_add]
+    congr 1
+    omega
+  have hApos := Nat.two_pow_pos (w - k)
+  have hBpos := Nat.two_pow_pos k
+  have hAle : (2 : Nat) ^ (w - k) ≤ 2 ^ w := Nat.pow_le_pow_right (by decide) (by omega)
+  have hmul : (2 : Nat) ^ (w - k) * (2 ^ k - 1) = 2 ^ w - 2 ^ (w - k) := by
+    rw [Nat.mul_sub, hA, Nat.mul_one]
+  have hnum : 2 ^ w - 1 = (2 ^ (w - k) - 1) + 2 ^ (w - k) * (2 ^ k - 1) := by omega
+  rw [hnum, Nat.add_mul_div_left _ _ hApos, Nat.div_eq_of_lt (by omega)]
+  omega
+
+/-- `x % y = x - x / y * y` over `BitVec` (unsigned Euclid identity,
+    without Coq's `y ≠ 0` hypothesis). -/
+private theorem bv_umod_eq (w : Nat) (x y : BitVec w) : x % y = x - x / y * y := by
+  apply BitVec.eq_of_toNat_eq
+  have hw := Nat.two_pow_pos w
+  have hx := x.isLt
+  have hq : x.toNat / y.toNat * y.toNat ≤ x.toNat := Nat.div_mul_le_self _ _
+  have hdm := Nat.div_add_mod x.toNat y.toNat
+  simp only [BitVec.toNat_umod, BitVec.toNat_sub, BitVec.toNat_mul, BitVec.toNat_udiv]
+  have hm : x.toNat / y.toNat * y.toNat % 2 ^ w = x.toNat / y.toNat * y.toNat :=
+    Nat.mod_eq_of_lt (by omega)
+  rw [hm]
+  have he : 2 ^ w - x.toNat / y.toNat * y.toNat + x.toNat
+      = 2 ^ w + (x.toNat - x.toNat / y.toNat * y.toNat) := by omega
+  rw [he, Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
+  omega
+
+/-- `srem x y = x - sdiv x y * y` over `BitVec` (signed Euclid
+    identity; Coq `mods_divs`, proved by sign case analysis). -/
+private theorem bv_srem_eq (w : Nat) (x y : BitVec w) :
+    x.srem y = x - x.sdiv y * y := by
+  rw [BitVec.srem_eq, BitVec.sdiv_eq]
+  cases hx : x.msb <;> cases hy : y.msb <;>
+    simp only [hx, hy, BitVec.udiv_eq]
+  · exact bv_umod_eq w x y
+  · rw [bv_umod_eq w x (-y), BitVec.mul_neg, BitVec.neg_mul]
+  · rw [bv_umod_eq w (-x) y, BitVec.neg_sub, BitVec.neg_neg, BitVec.neg_mul,
+      BitVec.sub_neg, BitVec.add_comm]
+  · rw [bv_umod_eq w (-x) (-y), BitVec.neg_sub, BitVec.neg_neg, BitVec.mul_neg,
+      ← BitVec.sub_eq_add_neg]
+
+/-- `BitVec.ofInt` is invariant under `Int.bmod` by the modulus. -/
+private theorem bv_ofInt_bmod (w : Nat) (i : Int) :
+    BitVec.ofInt w (i.bmod (2 ^ w)) = BitVec.ofInt w i := by
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.toNat_ofInt]
+  rw [Int.bmod_emod]
+
+/-- The two possible values of `Int.bmod` relative to `Int.emod`. -/
+private theorem int_bmod_emod_cases (n : Int) (m : Nat) :
+    n.bmod m = n % (m : Int) ∨ n.bmod m = n % (m : Int) - (m : Int) := by
+  rw [Int.bmod_eq_emod]
+  split
+  · right; omega
+  · left; omega
+
+/-- Floor-division rounding-up correction: `(a + d - 1) / d` is `a / d`
+    plus one exactly when `d` does not divide `a` (Coq reasons with
+    `Zdiv_unique`). -/
+private theorem int_ediv_add_sub_one {a d : Int} (hd : 0 < d) :
+    (a + d - 1) / d = a / d + (if d ∣ a then 0 else 1) := by
+  by_cases hdvd : d ∣ a
+  · rw [if_pos hdvd]
+    obtain ⟨c, rfl⟩ := hdvd
+    have h1 : d * c + d - 1 = (d - 1) + d * c := by omega
+    rw [h1, Int.add_mul_ediv_left _ _ (by omega : d ≠ 0),
+      Int.ediv_eq_zero_of_lt (by omega) (by omega),
+      Int.mul_ediv_cancel_left _ (by omega : d ≠ 0)]
+    omega
+  · rw [if_neg hdvd]
+    have hr0 : a % d ≠ 0 := fun hc => hdvd (Int.dvd_iff_emod_eq_zero.mpr hc)
+    have hge := Int.emod_nonneg a (by omega : d ≠ 0)
+    have hlt := Int.emod_lt_of_pos a hd
+    have key := Int.ediv_add_emod a d
+    have h1 : a + d - 1 = (a % d - 1) + d * (a / d + 1) := by
+      rw [Int.mul_add, Int.mul_one]
+      omega
+    rw [h1, Int.add_mul_ediv_left _ _ (by omega : d ≠ 0),
+      Int.ediv_eq_zero_of_lt (by omega) (by omega)]
+    omega
+
+/-- `Z.quot` versus floor division, for negative dividends: rounding
+    toward zero is rounding up. -/
+private theorem int_tdiv_eq_of_neg {a d : Int} (hd : 0 < d) (ha : a < 0) :
+    a.tdiv d = (a + d - 1) / d := by
+  rw [Int.tdiv_eq_ediv, int_ediv_add_sub_one hd]
+  have hna : ¬ (0 ≤ a) := by omega
+  by_cases hdvd : d ∣ a
+  · simp [hdvd, hna]
+  · simp [hdvd, hna, Int.sign_eq_one_of_pos hd]
+
+/-- `(2^k : Int) ∣ unsigned/signed` transfer: divisibility of the
+    signed value by an in-range power of two is divisibility of the
+    `Nat` value. -/
+private theorem bv_toInt_dvd_iff {w k : Nat} (x : BitVec w) (hk : k ≤ w) :
+    ((2 ^ k : Nat) : Int) ∣ x.toInt ↔ x.toNat % 2 ^ k = 0 := by
+  have h2 : ((2 ^ k : Nat) : Int) ∣ ((2 ^ w : Nat) : Int) :=
+    Int.natCast_dvd_natCast.mpr (Nat.pow_dvd_pow 2 hk)
+  constructor
+  · intro hdvd
+    have h1 : ((2 ^ k : Nat) : Int) ∣ (x.toNat : Int) := by
+      rw [BitVec.toInt_eq_toNat_cond] at hdvd
+      split at hdvd
+      · exact hdvd
+      · have h3 := Int.dvd_add hdvd h2
+        rwa [Int.sub_add_cancel] at h3
+    exact Nat.mod_eq_zero_of_dvd (Int.natCast_dvd_natCast.mp h1)
+  · intro hmod
+    have h1 : ((2 ^ k : Nat) : Int) ∣ (x.toNat : Int) :=
+      Int.natCast_dvd_natCast.mpr (Nat.dvd_of_mod_eq_zero hmod)
+    rw [BitVec.toInt_eq_toNat_cond]
+    split
+    · exact h1
+    · exact Int.dvd_sub h1 h2
+
+/-- `toInt` of an in-range `twoPow` (`k + 1 < w`, so the sign bit is
+    clear). -/
+private theorem bv_toInt_twoPow_of_lt {w k : Nat} (hk : k + 1 < w) :
+    (BitVec.twoPow w k).toInt = ((2 ^ k : Nat) : Int) := by
+  have h1 : (BitVec.twoPow w k).toNat = 2 ^ k := BitVec.toNat_twoPow_of_lt (by omega)
+  have h4 : (2 : Nat) ^ (k + 1) = 2 * 2 ^ k := by rw [Nat.pow_succ, Nat.mul_comm]
+  have h3 : (2 : Nat) ^ (k + 1) < 2 ^ w := (Nat.pow_lt_pow_iff_right (by decide)).mpr hk
+  rw [BitVec.toInt_eq_toNat_of_lt (by rw [h1]; omega), h1]
+
 namespace I32
 
 /-! ### Parameters — Integers.v `wordsize`, `modulus`, ...

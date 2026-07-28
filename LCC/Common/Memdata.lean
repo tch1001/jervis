@@ -827,17 +827,11 @@ theorem proj_value_undef_cons (q : Quantity) (mvl : List Memval) :
     proj_value q (.Undef :: mvl) = Vundef := rfl
 
 /-- `Memdata.decode_encode_val_general`: decoding after encoding, the
-    general matrix (Coq `decode_encode_val_general`).
-
-    TODO(flocq): the two hypotheses `hf64`/`hf32` are lib/Floats.v
-    `Float.of_to_bits` / `Float32.of_to_bits`; they are only needed for
-    the `Mfloat64/Mfloat64` and `Mfloat32/Mfloat32` diagonal cases and
-    will be discharged (and the hypotheses removed) once the Flocq
-    bit-level round-trip theorems land in LCC/Flocq/Bits.lean
-    (see the TODO(flocq-strategy §2) there). -/
+    general matrix (Coq `decode_encode_val_general`).  The float diagonal
+    cases (`Mfloat64/Mfloat64`, `Mfloat32/Mfloat32`) use lib/Floats.v
+    `Float.of_to_bits` / `Float32.of_to_bits`, proved from the Flocq
+    bit-level round trips in LCC/Flocq/Bits.lean. -/
 theorem decode_encode_val_general
-    (hf64 : ∀ f : Float, Float.of_bits (Float.to_bits f) = f)
-    (hf32 : ∀ f : Float32', Float32'.of_bits (Float32'.to_bits f) = f)
     (v : Val) (chunk1 chunk2 : MemoryChunk) :
     decode_encode_val v chunk1 chunk2 (decode_val chunk2 (encode_val chunk1 v)) := by
   cases v <;> cases chunk1 <;> cases chunk2 <;>
@@ -847,7 +841,7 @@ theorem decode_encode_val_general
       proj_inj_bytes, proj_bytes_inj_value, proj_inj_value,
       proj_inj_value_mismatch, decode_encode_int_1, decode_encode_int_2,
       decode_encode_int_4, decode_encode_int_8, I32.sign_ext_zero_ext,
-      I32.zero_ext_idem, hf64, hf32]
+      I32.zero_ext_idem, Float.of_to_bits, Float32'.of_to_bits]
 
 /-- `Memdata.decode_encode_val_similar`. -/
 theorem decode_encode_val_similar (v1 : Val) (chunk1 chunk2 : MemoryChunk)

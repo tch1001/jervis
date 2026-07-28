@@ -18,9 +18,9 @@
     32-bit port possible; proofs, however, freely exploit `ptr64 = true`.
   - Bit-width arguments (`zero_ext`, `sign_ext`, ...) are `Nat`, following
     `LCC.I32.zero_ext` (Coq uses `Z`).
-  - Float/Float32 arithmetic and int↔float conversions do not exist yet in
-    LCC/Lib/Floats.lean (see docs/flocq-strategy.md); the corresponding value
-    operations (`addf`, `intoffloat`, `singleoffloat`, ...) are TODOs below.
+  - Float/Float32 arithmetic and int↔float conversions come from
+    LCC/Lib/Floats.lean (`Float.add`, `Float.to_int`, ...); only
+    `Float.from_words` is still missing there and is gap-filled below.
 -/
 import LCC.Common.AST
 
@@ -141,6 +141,21 @@ theorem swap_cmpu (c : Comparison) (x y : Int64) :
   cases c <;> simp [cmpu, swapComparison, eq_sym x y]
 
 end I64
+
+/-! ## Missing `Float` operation
+
+  Floats.v operation used by Values.v that LCC/Lib/Floats.lean lists as TODO
+  (`from_words`); its Coq definition is exactly `of_bits ∘ Int64.ofwords`,
+  both of which exist, so it is gap-filled here.
+  TODO(floats): move to LCC/Lib/Floats.lean with the rest of the module. -/
+
+namespace Float
+
+/-- Floats.v `Float.from_words`: recombine a double from its two 32-bit
+    halves (`of_bits (Int64.ofwords hi lo)`). -/
+def from_words (hi lo : Int32) : Float := of_bits (I64.ofwords hi lo)
+
+end Float
 
 /-! ## Blocks -/
 
@@ -502,10 +517,53 @@ def maketotal (ov : Option Val) : Val :=
   | some v => v
   | none => Vundef
 
--- TODO(floats): `intoffloat`, `intuoffloat`, `floatofint`, `floatofintu`,
--- `intofsingle`, `intuofsingle`, `singleofint`, `singleofintu` need the
--- int↔float conversions (`Float.to_int`, `Float.of_int`, ...) that
--- LCC/Lib/Floats.lean does not provide yet.
+/-- Values.v `Val.intoffloat`. -/
+def intoffloat (v : Val) : Option Val :=
+  match v with
+  | Vfloat f => (Float.to_int f).map Vint
+  | _ => none
+
+/-- Values.v `Val.intuoffloat`. -/
+def intuoffloat (v : Val) : Option Val :=
+  match v with
+  | Vfloat f => (Float.to_intu f).map Vint
+  | _ => none
+
+/-- Values.v `Val.floatofint`. -/
+def floatofint (v : Val) : Option Val :=
+  match v with
+  | Vint n => some (Vfloat (Float.of_int n))
+  | _ => none
+
+/-- Values.v `Val.floatofintu`. -/
+def floatofintu (v : Val) : Option Val :=
+  match v with
+  | Vint n => some (Vfloat (Float.of_intu n))
+  | _ => none
+
+/-- Values.v `Val.intofsingle`. -/
+def intofsingle (v : Val) : Option Val :=
+  match v with
+  | Vsingle f => (Float32'.to_int f).map Vint
+  | _ => none
+
+/-- Values.v `Val.intuofsingle`. -/
+def intuofsingle (v : Val) : Option Val :=
+  match v with
+  | Vsingle f => (Float32'.to_intu f).map Vint
+  | _ => none
+
+/-- Values.v `Val.singleofint`. -/
+def singleofint (v : Val) : Option Val :=
+  match v with
+  | Vint n => some (Vsingle (Float32'.of_int n))
+  | _ => none
+
+/-- Values.v `Val.singleofintu`. -/
+def singleofintu (v : Val) : Option Val :=
+  match v with
+  | Vint n => some (Vsingle (Float32'.of_intu n))
+  | _ => none
 
 /-- Values.v `Val.negint`. -/
 def negint (v : Val) : Val :=
@@ -554,8 +612,17 @@ def sign_ext (nbits : Nat) (v : Val) : Val :=
   | Vint n => Vint (I32.sign_ext nbits n)
   | _ => Vundef
 
--- TODO(floats): `singleoffloat`, `floatofsingle` need `Float.to_single` /
--- `Float.of_single`.
+/-- Values.v `Val.singleoffloat`. -/
+def singleoffloat (v : Val) : Val :=
+  match v with
+  | Vfloat f => Vsingle (Float.to_single f)
+  | _ => Vundef
+
+/-- Values.v `Val.floatofsingle`. -/
+def floatofsingle (v : Val) : Val :=
+  match v with
+  | Vsingle f => Vfloat (Float.of_single f)
+  | _ => Vundef
 
 /-- Values.v `Val.add`. -/
 def add (v1 v2 : Val) : Val :=
@@ -694,9 +761,59 @@ def ror (v1 v2 : Val) : Val :=
   | Vint n1, Vint n2 => Vint (I32.ror n1 n2)
   | _, _ => Vundef
 
--- TODO(floats): `addf`, `subf`, `mulf`, `divf`, `floatofwords`, `addfs`,
--- `subfs`, `mulfs`, `divfs` need the Flocq arithmetic (`Float.add`, ...,
--- `Float.from_words`) that LCC/Lib/Floats.lean does not provide yet.
+/-- Values.v `Val.addf`. -/
+def addf (v1 v2 : Val) : Val :=
+  match v1, v2 with
+  | Vfloat f1, Vfloat f2 => Vfloat (Float.add f1 f2)
+  | _, _ => Vundef
+
+/-- Values.v `Val.subf`. -/
+def subf (v1 v2 : Val) : Val :=
+  match v1, v2 with
+  | Vfloat f1, Vfloat f2 => Vfloat (Float.sub f1 f2)
+  | _, _ => Vundef
+
+/-- Values.v `Val.mulf`. -/
+def mulf (v1 v2 : Val) : Val :=
+  match v1, v2 with
+  | Vfloat f1, Vfloat f2 => Vfloat (Float.mul f1 f2)
+  | _, _ => Vundef
+
+/-- Values.v `Val.divf`. -/
+def divf (v1 v2 : Val) : Val :=
+  match v1, v2 with
+  | Vfloat f1, Vfloat f2 => Vfloat (Float.div f1 f2)
+  | _, _ => Vundef
+
+/-- Values.v `Val.floatofwords`. -/
+def floatofwords (v1 v2 : Val) : Val :=
+  match v1, v2 with
+  | Vint n1, Vint n2 => Vfloat (Float.from_words n1 n2)
+  | _, _ => Vundef
+
+/-- Values.v `Val.addfs`. -/
+def addfs (v1 v2 : Val) : Val :=
+  match v1, v2 with
+  | Vsingle f1, Vsingle f2 => Vsingle (Float32'.add f1 f2)
+  | _, _ => Vundef
+
+/-- Values.v `Val.subfs`. -/
+def subfs (v1 v2 : Val) : Val :=
+  match v1, v2 with
+  | Vsingle f1, Vsingle f2 => Vsingle (Float32'.sub f1 f2)
+  | _, _ => Vundef
+
+/-- Values.v `Val.mulfs`. -/
+def mulfs (v1 v2 : Val) : Val :=
+  match v1, v2 with
+  | Vsingle f1, Vsingle f2 => Vsingle (Float32'.mul f1 f2)
+  | _, _ => Vundef
+
+/-- Values.v `Val.divfs`. -/
+def divfs (v1 v2 : Val) : Val :=
+  match v1, v2 with
+  | Vsingle f1, Vsingle f2 => Vsingle (Float32'.div f1 f2)
+  | _, _ => Vundef
 
 /-! ### Operations on 64-bit integers -/
 
@@ -742,9 +859,53 @@ def longofintu (v : Val) : Val :=
   | Vint n => Vlong (I64.repr (I32.unsigned n))
   | _ => Vundef
 
--- TODO(floats): `longoffloat`, `longuoffloat`, `longofsingle`,
--- `longuofsingle`, `floatoflong`, `floatoflongu`, `singleoflong`,
--- `singleoflongu` need the int↔float conversions.
+/-- Values.v `Val.longoffloat`. -/
+def longoffloat (v : Val) : Option Val :=
+  match v with
+  | Vfloat f => (Float.to_long f).map Vlong
+  | _ => none
+
+/-- Values.v `Val.longuoffloat`. -/
+def longuoffloat (v : Val) : Option Val :=
+  match v with
+  | Vfloat f => (Float.to_longu f).map Vlong
+  | _ => none
+
+/-- Values.v `Val.longofsingle`. -/
+def longofsingle (v : Val) : Option Val :=
+  match v with
+  | Vsingle f => (Float32'.to_long f).map Vlong
+  | _ => none
+
+/-- Values.v `Val.longuofsingle`. -/
+def longuofsingle (v : Val) : Option Val :=
+  match v with
+  | Vsingle f => (Float32'.to_longu f).map Vlong
+  | _ => none
+
+/-- Values.v `Val.floatoflong`. -/
+def floatoflong (v : Val) : Option Val :=
+  match v with
+  | Vlong n => some (Vfloat (Float.of_long n))
+  | _ => none
+
+/-- Values.v `Val.floatoflongu`. -/
+def floatoflongu (v : Val) : Option Val :=
+  match v with
+  | Vlong n => some (Vfloat (Float.of_longu n))
+  | _ => none
+
+/-- Values.v `Val.singleoflong`. -/
+def singleoflong (v : Val) : Option Val :=
+  match v with
+  | Vlong n => some (Vsingle (Float32'.of_long n))
+  | _ => none
+
+/-- Values.v `Val.singleoflongu`. -/
+def singleoflongu (v : Val) : Option Val :=
+  match v with
+  | Vlong n => some (Vsingle (Float32'.of_longu n))
+  | _ => none
 
 /-- Values.v `Val.addl`. -/
 def addl (v1 v2 : Val) : Val :=
@@ -2077,7 +2238,12 @@ theorem sign_ext_lessdef (n : Nat) (v1 v2 : Val) (h : lessdef v1 v2) :
   | lessdef_refl _ => exact .lessdef_refl _
   | lessdef_undef _ => exact .lessdef_undef _
 
--- TODO(floats): `singleoffloat_lessdef` needs the `singleoffloat` operation.
+/-- Values.v `Val.singleoffloat_lessdef`. -/
+theorem singleoffloat_lessdef (v1 v2 : Val) (h : lessdef v1 v2) :
+    lessdef (singleoffloat v1) (singleoffloat v2) := by
+  cases h with
+  | lessdef_refl _ => exact .lessdef_refl _
+  | lessdef_undef _ => exact .lessdef_undef _
 
 /-- Values.v `Val.add_lessdef`. -/
 theorem add_lessdef (v1 v1' v2 v2' : Val) (h1 : lessdef v1 v1')
