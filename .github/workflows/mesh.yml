@@ -1,0 +1,23 @@
+name: Authenticated mesh smoke
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  two-node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CARGO_TERM_COLOR: always
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.91.0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Scoped remote call, replay, and revocation
+        run: ./scripts/mesh-smoke.sh

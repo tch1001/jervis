@@ -1,0 +1,11 @@
+/target/
+/.idea/
+/.vscode/
+*.swp
+*.swo
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store
+result
+result-*
