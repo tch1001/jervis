@@ -5,7 +5,9 @@
 //! separate deny-by-default gates.
 
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -210,7 +212,15 @@ impl PeerBook {
             fs::create_dir_all(parent)?;
         }
         let temporary = self.path.with_extension("toml.tmp");
-        fs::write(&temporary, encoded)?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&temporary)?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        file.write_all(encoded.as_bytes())?;
+        file.sync_all()?;
         fs::rename(&temporary, &self.path)?;
         Ok(())
     }
@@ -264,5 +274,9 @@ mod tests {
         let loaded = PeerBook::load(&path).unwrap();
         assert!(loaded.is_allowed(&key));
         assert_eq!(loaded.scopes(&key), ["node.*"]);
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
 }

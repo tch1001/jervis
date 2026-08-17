@@ -97,6 +97,12 @@ class ShellProviderTests(unittest.TestCase):
                     )
             finally:
                 provider.close_all()
+                self.assertTrue(
+                    all(
+                        session.process.poll() is not None
+                        for session in provider.sessions.values()
+                    )
+                )
 
     def test_shell_rejects_a_working_directory_outside_local_roots(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
