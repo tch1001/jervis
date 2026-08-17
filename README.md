@@ -142,7 +142,10 @@ gui.input.begin  gui.input.end  gui.click  gui.type  gui.key
 ```
 
 macOS capture and input additionally require local Screen Recording and Accessibility
-approval for the Python runtime shown in the provider LaunchAgent. X11 control requires
+approval for the Python runtime shown in
+`~/Library/LaunchAgents/com.jervis.gui.plist` (its first `ProgramArguments` entry). Add
+that executable under System Settings → Privacy & Security, then restart `com.jervis.gui`.
+X11 control requires
 `xdotool` and `ffmpeg`. Wayland is intentionally rejected until a portal-based backend
 is implemented. Never send passwords or tokens through a shell or GUI call.
 

@@ -278,7 +278,9 @@ tell application "System Events"
   return output
 end tell
 """
-        result = _run([str(self.OSASCRIPT), "-e", script], timeout=10)
+        result = self._permission_run(
+            [str(self.OSASCRIPT), "-e", script], "Accessibility", timeout=10
+        )
         windows: list[dict[str, object]] = []
         for index, line in enumerate(result.stdout.splitlines()[:200]):
             fields = line.split("\t", 2)
@@ -301,7 +303,9 @@ end tell
             command.extend(["-D", str(selected["ordinal"])])
         with tempfile.TemporaryDirectory(prefix="jervis-gui-") as temporary:
             image = Path(temporary) / "screen.png"
-            _run([*command, str(image)], timeout=15)
+            self._permission_run(
+                [*command, str(image)], "Screen Recording", timeout=15
+            )
             if not image.is_file():
                 raise CallError(
                     "permission_denied",
@@ -315,12 +319,18 @@ end tell
         if button != "left":
             raise ValueError("the macOS backend currently supports left click only")
         script = "on run argv\ntell application \"System Events\" to click at {(item 1 of argv) as integer, (item 2 of argv) as integer}\nend run"
-        _run([str(self.OSASCRIPT), "-e", script, str(x), str(y)], timeout=10)
+        self._permission_run(
+            [str(self.OSASCRIPT), "-e", script, str(x), str(y)],
+            "Accessibility",
+            timeout=10,
+        )
 
     def type_text(self, text: str, display: str | None) -> None:
         del display
         script = "on run argv\ntell application \"System Events\" to keystroke (item 1 of argv)\nend run"
-        _run([str(self.OSASCRIPT), "-e", script, text], timeout=10)
+        self._permission_run(
+            [str(self.OSASCRIPT), "-e", script, text], "Accessibility", timeout=10
+        )
 
     def key(self, key: str, modifiers: list[str], display: str | None) -> None:
         del display
@@ -332,7 +342,31 @@ end tell
         if modifiers:
             using = " using {" + ", ".join(self.MODIFIERS[item] for item in modifiers) + "}"
         script = f'tell application "System Events" to key code {self.KEY_CODES[key]}{using}'
-        _run([str(self.OSASCRIPT), "-e", script], timeout=10)
+        self._permission_run(
+            [str(self.OSASCRIPT), "-e", script], "Accessibility", timeout=10
+        )
+
+    @staticmethod
+    def _permission_run(
+        command: list[str], permission: str, *, timeout: int
+    ) -> subprocess.CompletedProcess[str]:
+        try:
+            return _run(command, timeout=timeout)
+        except CallError as error:
+            message = str(error).lower()
+            permission_markers = (
+                "could not create image from display",
+                "not allowed assistive access",
+                "not authorized to send apple events",
+                "not permitted",
+                "(-1743)",
+            )
+            if any(marker in message for marker in permission_markers):
+                raise CallError(
+                    "permission_denied",
+                    f"macOS blocked {permission}; grant it locally to the Python runtime used by com.jervis.gui",
+                ) from error
+            raise
 
 
 class X11Backend(GuiBackend):

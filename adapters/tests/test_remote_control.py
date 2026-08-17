@@ -10,9 +10,10 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from adapters.gui_provider import GuiBackend, GuiProvider, InputSession
-from adapters.provider_bus import ProtocolError, read_frame
+from adapters.gui_provider import GuiBackend, GuiProvider, InputSession, MacBackend
+from adapters.provider_bus import CallError, ProtocolError, read_frame
 from adapters.shell_provider import ShellProvider
 
 
@@ -166,6 +167,16 @@ class GuiProviderTests(unittest.TestCase):
                 {"display": "other", "purpose": "test"},
                 "begin-other",
             )
+
+    def test_macos_permission_failures_are_reported_as_local_grants(self) -> None:
+        denied = CallError("operation_failed", "could not create image from display")
+        with patch("adapters.gui_provider._run", side_effect=denied):
+            with self.assertRaises(CallError) as caught:
+                MacBackend._permission_run(
+                    ["/usr/sbin/screencapture"], "Screen Recording", timeout=1
+                )
+        self.assertEqual(caught.exception.code, "permission_denied")
+        self.assertIn("grant it locally", str(caught.exception))
 
 
 if __name__ == "__main__":
