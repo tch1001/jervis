@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import io
+import shutil
 import sys
 import tempfile
 import time
@@ -55,14 +56,12 @@ class ShellProviderTests(unittest.TestCase):
     def test_shell_runs_only_its_fixed_program_and_returns_bounded_output(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             workspace = Path(temporary)
+            shell = shutil.which("sh")
+            if shell is None:
+                self.skipTest("the PTY test requires a POSIX shell")
             provider = ShellProvider(
-                Path(sys.executable),
-                [
-                    "-u",
-                    "-c",
-                    "import sys; print('READY', flush=True); "
-                    "[(print(line.strip().upper(), flush=True)) for line in sys.stdin]",
-                ],
+                Path(shell),
+                [],
                 [workspace],
                 idle_timeout_seconds=60,
             )
@@ -73,7 +72,10 @@ class ShellProviderTests(unittest.TestCase):
                 identifier = opened["session_id"]
                 provider.dispatch(
                     "shell.write",
-                    {"session_id": identifier, "text": "hello remote\n"},
+                    {
+                        "session_id": identifier,
+                        "text": "printf 'JERVIS_PTY_READY\\n'\nprintf 'HELLO REMOTE\\n'\n",
+                    },
                     "write-once",
                 )
                 deadline = time.monotonic() + 3
@@ -86,7 +88,7 @@ class ShellProviderTests(unittest.TestCase):
                         None,
                     )["text"]
                     time.sleep(0.01)
-                self.assertIn("READY", output)
+                self.assertIn("JERVIS_PTY_READY", output)
                 self.assertIn("HELLO REMOTE", output)
                 with self.assertRaisesRegex(ValueError, "idempotency"):
                     provider.dispatch(

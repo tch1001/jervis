@@ -161,6 +161,11 @@ class ShellProvider:
         master, slave = pty.openpty()
         _set_size(master, rows, columns)
         os.set_blocking(master, False)
+
+        def attach_controlling_terminal() -> None:
+            os.setsid()
+            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+
         try:
             process = subprocess.Popen(
                 [str(self.program), *self.arguments],
@@ -170,7 +175,7 @@ class ShellProvider:
                 stdout=slave,
                 stderr=slave,
                 close_fds=True,
-                start_new_session=True,
+                preexec_fn=attach_controlling_terminal,
             )
         finally:
             os.close(slave)
@@ -330,6 +335,19 @@ class ShellProvider:
                     os.killpg(session.process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
+                try:
+                    session.process.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    pass
+        if session.process.poll() is None:
+            try:
+                session.process.kill()
+            except ProcessLookupError:
+                pass
+        try:
+            session.process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def _set_size(descriptor: int, rows: int, columns: int) -> None:
