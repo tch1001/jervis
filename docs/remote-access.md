@@ -44,6 +44,27 @@ Remote start requires both the peer's `session.start` scope and
 `allowed_remote = true` on that exact profile. Local editing of the configuration is the
 only way to add or broaden a profile.
 
+### Optional interactive PTY provider
+
+`adapters/shell_provider.py` is the explicit escape hatch for an operator who accepts
+full shell authority. It remains a separate process and is never started by the normal
+installer. The local supervisor fixes the absolute program and workspace roots:
+
+```text
+shell.list
+shell.open      {cwd?, rows?, columns?}
+shell.read      {session_id, offset?, max_bytes?}
+shell.write     {session_id, text}
+shell.resize    {session_id, rows, columns}
+shell.close     {session_id}
+```
+
+The caller cannot change executable, argv, environment, or roots. `cwd` is canonicalized
+before the child starts, output offsets reveal ring-buffer truncation, and abandoned
+sessions stop after a local idle timeout. A configured interactive shell can of course
+access everything that local account can access; the initial workspace check is routing
+policy, not a filesystem sandbox.
+
 ## 2. Waking agents and devices
 
 A wake request is a durable notification with a reason, expiry, sender, and idempotency
@@ -91,10 +112,9 @@ GUI is an optional provider with backend-specific implementations:
 gui.displays
 gui.windows          {display}
 gui.screenshot       {display|window}
-gui.input.begin      {display, purpose}
+gui.input.begin      {display, purpose, ttl_seconds?}
+gui.input.end        {input_session}
 gui.click/type/key   {input_session, ...}
-gui.launch           {profile, display}
-gui.takeover         {display}
 ```
 
 Capture and input require different scopes. Autonomous work should prefer an isolated
@@ -109,6 +129,13 @@ Backend realities:
 - macOS requires Screen Recording and Accessibility grants made locally.
 - Windows requires desktop/session-aware APIs; the secure desktop is separate.
 - Headless `:0` may need a dummy display driver or virtual display device.
+
+The current optional provider implements macOS and X11. Screenshots are resized and
+bounded before entering an 8 MiB frame. Input authorization state lives only in provider
+memory and expires after at most two minutes. macOS uses `screencapture` and Accessibility-mediated
+System Events; X11 uses `ffmpeg` x11grab and `xdotool`. Window capture is available on
+X11; macOS currently provides display capture and window discovery. Wayland returns
+unsupported instead of bypassing compositor policy.
 
 ## What still requires out-of-band hardware
 

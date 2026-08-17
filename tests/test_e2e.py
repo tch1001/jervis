@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import shutil
 import socket
 import stat
 import subprocess
@@ -23,6 +24,9 @@ MAX_FRAME_BYTES = 8 * 1024 * 1024
 def _configuration(name: str) -> str:
     """Return a deny-by-default test policy with one harmless stdin profile."""
 
+    cat = shutil.which("cat")
+    if cat is None:
+        raise RuntimeError("the end-to-end test requires a cat executable")
     return f"""\
 name = {json.dumps(name)}
 call_timeout_secs = 3
@@ -31,7 +35,7 @@ mdns = false
 mesh = false
 
 [commands.echo]
-program = "/bin/cat"
+program = {json.dumps(cat)}
 args = []
 allowed_remote = true
 accepts_input = true
@@ -375,6 +379,99 @@ class JervisEndToEndTests(unittest.TestCase):
             entry["message"]["id"]: entry for entry in restored_inbox["entries"]
         }
         self.assertEqual(restored_entries[message["id"]]["status"], "acknowledged")
+
+    def test_optional_shell_provider_round_trips_bounded_pty_output(self) -> None:
+        cat = shutil.which("cat")
+        if cat is None:
+            self.skipTest("the shell-provider integration test requires cat")
+        provider = subprocess.Popen(
+            [
+                shutil.which("python3") or "python3",
+                str(ROOT / "adapters/shell_provider.py"),
+                "--socket",
+                str(self.daemon.socket),
+                "--program",
+                cat,
+                "--workspace",
+                str(self.daemon.home),
+                "--once",
+            ],
+            cwd=ROOT,
+            env=self.daemon.environment,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                capabilities = {
+                    capability["name"] for capability in self.daemon.cli("status")["capabilities"]
+                }
+                if "shell" in capabilities:
+                    break
+                if provider.poll() is not None:
+                    stdout, stderr = provider.communicate()
+                    self.fail(f"shell provider exited early\nstdout:\n{stdout}\nstderr:\n{stderr}")
+                time.sleep(0.02)
+            else:
+                self.fail("shell provider did not register")
+
+            opened = self.daemon.cli(
+                "call",
+                "self",
+                "shell.open",
+                "--params",
+                json.dumps({"cwd": str(self.daemon.home)}),
+                "--idempotency-key",
+                "e2e-shell-open",
+            )
+            identifier = opened["session_id"]
+            self.daemon.cli(
+                "call",
+                "self",
+                "shell.write",
+                "--params",
+                json.dumps({"session_id": identifier, "text": "provider-round-trip\n"}),
+                "--idempotency-key",
+                "e2e-shell-write",
+            )
+            output = ""
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and "provider-round-trip" not in output:
+                result = self.daemon.cli(
+                    "call",
+                    "self",
+                    "shell.read",
+                    "--params",
+                    json.dumps({"session_id": identifier, "offset": 0}),
+                )
+                output = result["text"]
+                time.sleep(0.02)
+            self.assertIn("provider-round-trip", output)
+            closed = self.daemon.cli(
+                "call",
+                "self",
+                "shell.close",
+                "--params",
+                json.dumps({"session_id": identifier}),
+                "--idempotency-key",
+                "e2e-shell-close",
+            )
+            self.assertTrue(closed["closed"])
+            audit = (self.daemon.home / "audit.ndjson").read_text(encoding="utf-8")
+            self.assertIn('"method":"shell.write"', audit)
+            self.assertNotIn("provider-round-trip", audit)
+        finally:
+            if provider.poll() is None:
+                provider.send_signal(signal.SIGINT)
+                try:
+                    provider.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    provider.kill()
+                    provider.wait(timeout=5)
+            provider.communicate(timeout=1)
 
     def test_raw_protocol_is_framed_versioned_and_idempotent_across_restart(self) -> None:
         parameters = {

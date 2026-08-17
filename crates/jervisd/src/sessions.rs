@@ -238,6 +238,14 @@ fn now_ms() -> u128 {
 mod tests {
     use super::*;
 
+    fn harmless_program() -> PathBuf {
+        ["/usr/bin/true", "/bin/true"]
+            .into_iter()
+            .map(PathBuf::from)
+            .find(|candidate| candidate.is_file())
+            .expect("the test host should provide a true executable")
+    }
+
     #[test]
     fn terminal_controls_and_agent_commands_are_defused() {
         assert_eq!(sanitize_agent_input("!rm -rf nope"), " !rm -rf nope");
@@ -258,7 +266,7 @@ mod tests {
         profiles.insert(
             "test".into(),
             CommandProfile {
-                program: "/bin/true".into(),
+                program: harmless_program(),
                 args: vec![],
                 environment: BTreeMap::new(),
                 allowed_remote: false,
@@ -277,7 +285,7 @@ mod tests {
         profiles.insert(
             "test".into(),
             CommandProfile {
-                program: "/bin/true".into(),
+                program: harmless_program(),
                 args: vec![],
                 environment: BTreeMap::new(),
                 allowed_remote: true,

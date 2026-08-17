@@ -19,8 +19,8 @@ full prompt.
 
 > **Project status:** this repository is an early working foundation, not yet a safe
 > replacement for emergency out-of-band access. The local daemon, durable work model,
-> CLI surface, and native history readers are being implemented first. GUI takeover,
-> login-assistance channels, suspend/Wake-on-LAN, and production relay deployment remain
+> CLI surface, native history readers, and opt-in PTY/desktop providers are implemented.
+> Login-assistance channels, suspend/Wake-on-LAN, and production relay deployment remain
 > capability work. Keep SSH, serial, IPMI, or a hardware KVM until the recovery path has
 > been tested on each device.
 
@@ -37,7 +37,8 @@ cd jervis
 
 The installer builds release binaries, copies them to `~/.local/bin`, and, when systemd
 user services are available, starts `jervisd`. If Python 3 is present it also starts the
-optional native-history provider. It never uses `sudo`. To build without installing a
+optional native-history provider. Shell and GUI providers are copied but remain disabled
+until explicitly configured. It never uses `sudo`. To build without installing a
 service:
 
 ```bash
@@ -109,6 +110,41 @@ Commands use the local daemon even when the target is remote. `call` is an escap
 for newly installed capabilities; normal workflows use typed commands. Mutations carry
 idempotency keys, remote calls require explicit scopes, and effectful operations produce
 metadata-only audit events.
+
+## Explicit remote shell and GUI control
+
+Remote control is deliberately a second opt-in installation step. The shell provider
+runs one fixed absolute executable selected locally, accepts only initial directories
+beneath a local workspace root, captures at most 512 KiB per PTY, and never accepts an
+executable or environment from the caller. The GUI provider exposes observation and
+short-lived input as separate methods.
+
+```bash
+# macOS
+./scripts/install-remote-control.sh \
+  --shell-program /bin/zsh --shell-workspace "$HOME" \
+  --enable-gui --gui-backend macos
+
+# X11 Linux
+./scripts/install-remote-control.sh \
+  --shell-program /usr/bin/bash --shell-workspace "$HOME" \
+  --enable-gui --gui-backend x11 --display :0 \
+  --xauthority /run/user/$(id -u)/gdm/Xauthority
+```
+
+The script installs supervised `shell` and `gui` providers but does not grant any peer
+authority. Add only the exact methods required to the target's local peer allowlist:
+
+```text
+shell.list  shell.open  shell.read  shell.write  shell.resize  shell.close
+gui.displays  gui.windows  gui.screenshot
+gui.input.begin  gui.input.end  gui.click  gui.type  gui.key
+```
+
+macOS capture and input additionally require local Screen Recording and Accessibility
+approval for the Python runtime shown in the provider LaunchAgent. X11 control requires
+`xdotool` and `ffmpeg`. Wayland is intentionally rejected until a portal-based backend
+is implemented. Never send passwords or tokens through a shell or GUI call.
 
 ## What runs on a tiny device?
 

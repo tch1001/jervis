@@ -31,7 +31,9 @@ setting.
    transcripts, work events, logs, crash reports, or ordinary mesh frames.
 7. Login input, peer changes, and trust-root changes have no agent-callable or MCP path.
 8. GUI capture and GUI input are separate scopes. Observing a display never implies the
-   ability to click or type.
+   ability to click or type, and input calls require a short-lived provider token.
+9. The optional PTY provider is disabled by default. Its executable, argv, and workspace
+   roots are local supervisor policy and can never be supplied through RPC.
 
 ## Capability examples
 
@@ -39,21 +41,26 @@ Grant the minimum complete method set, not a broad namespace wildcard:
 
 ```text
 Read-only observer:
-  node.status, device.list, agent.list, work.read, inbox.read,
+  node.info, device.list, agent.list, work.get, inbox.list,
   session.list, gui.windows, gui.screenshot
 
 Coding collaborator:
-  observer methods plus work.append_event, work.claim, inbox.send,
-  agent.wake, session.send
+  observer methods plus work.append_event, work.claim, inbox.send, wake.send,
+  session.send
 
 Recovery controller:
-  explicitly selected session.start profiles, login.begin, gui.input,
-  device.wake
+  explicitly selected session.start profiles, shell.open/write/close,
+  gui.input.begin plus gui.click/type/key, device.wake
 ```
 
 Recovery-controller access should use a separate peer identity and local confirmation
 where practical. Never give effectful GUI/session methods to a general orchestrator that
 also reads web pages, repositories, or arbitrary transcripts.
+
+Shell and GUI parameters travel over the encrypted mesh but are intentionally absent
+from audit records and durable coordination state. This is not a credential channel:
+never type passwords, API keys, recovery codes, or session cookies through either
+provider.
 
 ## Credential-assisted login
 

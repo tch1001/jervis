@@ -14,6 +14,8 @@ Jervis is shared coordination state, not another agent and not an authority upgr
    a chat transcript.
 7. Use only advertised capabilities. Remote session, wake, login, and GUI actions need
    explicit scopes and remain subject to local policy on the target device.
+8. Treat `shell.*` and GUI input as full account authority. Never put passwords, tokens,
+   cookies, recovery codes, or private keys in their parameters.
 
 Useful commands:
 

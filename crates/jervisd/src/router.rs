@@ -1054,6 +1054,11 @@ fn is_mutation(method: &str) -> bool {
                 | "agent.heartbeat"
                 | methods::SESSION_LIST
                 | methods::SESSION_GET
+                | methods::SHELL_LIST
+                | methods::SHELL_READ
+                | methods::GUI_DISPLAYS
+                | methods::GUI_WINDOWS
+                | methods::GUI_SCREENSHOT
                 | methods::WORK_GET
                 | methods::WORK_LIST
                 | methods::WORK_EVENTS
@@ -1446,6 +1451,9 @@ mod tests {
     fn only_explicitly_classified_provider_reads_skip_effect_controls() {
         assert!(is_mutation("gui.click"));
         assert!(is_mutation("gui.status"));
+        assert!(is_mutation(methods::SHELL_OPEN));
+        assert!(!is_mutation(methods::SHELL_READ));
+        assert!(!is_mutation(methods::GUI_SCREENSHOT));
         assert!(!is_mutation("history.read"));
         assert!(!is_mutation(methods::WORK_CONTEXT));
     }

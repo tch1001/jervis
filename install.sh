@@ -54,6 +54,9 @@ share_dir="$prefix/share/jervis"
 install -d -m 755 "$share_dir/adapters/jervis_history"
 install -m 755 adapters/history.py "$share_dir/adapters/history.py"
 install -m 755 adapters/history_provider.py "$share_dir/adapters/history_provider.py"
+install -m 644 adapters/provider_bus.py "$share_dir/adapters/provider_bus.py"
+install -m 755 adapters/shell_provider.py "$share_dir/adapters/shell_provider.py"
+install -m 755 adapters/gui_provider.py "$share_dir/adapters/gui_provider.py"
 for source in adapters/jervis_history/*.py; do
     install -m 644 "$source" "$share_dir/adapters/jervis_history/$(basename "$source")"
 done
@@ -129,3 +132,4 @@ else
 fi
 
 printf '%s\n' "Run: $prefix/bin/jervis status"
+printf '%s\n' "Optional remote control remains disabled; see scripts/install-remote-control.sh."

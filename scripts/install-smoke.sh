@@ -26,6 +26,9 @@ node_home=$scratch/node
 test -x "$prefix/bin/jervisd"
 test -x "$prefix/bin/jervis"
 test -r "$prefix/share/jervis/JERVIS.md"
+test -r "$prefix/share/jervis/adapters/provider_bus.py"
+test -x "$prefix/share/jervis/adapters/shell_provider.py"
+test -x "$prefix/share/jervis/adapters/gui_provider.py"
 
 JERVIS_HOME=$node_home JERVIS_LOG=warn \
     "$prefix/bin/jervisd" --no-mesh --name install-smoke \
@@ -58,4 +61,3 @@ wait "$daemon_pid"
 daemon_pid=
 
 printf '%s\n' "installed Jervis smoke test passed"
-

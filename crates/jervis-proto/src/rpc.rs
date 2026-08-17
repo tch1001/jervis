@@ -141,6 +141,20 @@ pub mod methods {
     pub const SESSION_SEND: &str = "session.send";
     pub const SESSION_HELP_LOGIN: &str = "session.help_login";
     pub const SESSION_STOP: &str = "session.stop";
+    pub const SHELL_LIST: &str = "shell.list";
+    pub const SHELL_OPEN: &str = "shell.open";
+    pub const SHELL_READ: &str = "shell.read";
+    pub const SHELL_WRITE: &str = "shell.write";
+    pub const SHELL_RESIZE: &str = "shell.resize";
+    pub const SHELL_CLOSE: &str = "shell.close";
+    pub const GUI_DISPLAYS: &str = "gui.displays";
+    pub const GUI_WINDOWS: &str = "gui.windows";
+    pub const GUI_SCREENSHOT: &str = "gui.screenshot";
+    pub const GUI_INPUT_BEGIN: &str = "gui.input.begin";
+    pub const GUI_INPUT_END: &str = "gui.input.end";
+    pub const GUI_CLICK: &str = "gui.click";
+    pub const GUI_TYPE: &str = "gui.type";
+    pub const GUI_KEY: &str = "gui.key";
     pub const WORK_CREATE: &str = "work.create";
     pub const WORK_GET: &str = "work.get";
     pub const WORK_LIST: &str = "work.list";
@@ -502,6 +516,15 @@ pub fn method_requires_idempotency(method: &str) -> bool {
             | methods::SESSION_SEND
             | methods::SESSION_HELP_LOGIN
             | methods::SESSION_STOP
+            | methods::SHELL_OPEN
+            | methods::SHELL_WRITE
+            | methods::SHELL_RESIZE
+            | methods::SHELL_CLOSE
+            | methods::GUI_INPUT_BEGIN
+            | methods::GUI_INPUT_END
+            | methods::GUI_CLICK
+            | methods::GUI_TYPE
+            | methods::GUI_KEY
             | methods::WORK_CREATE
             | methods::WORK_APPEND_EVENT
             | methods::WORK_CLAIM
@@ -581,6 +604,14 @@ mod tests {
         assert_eq!(error.code, "bad_request");
         let request = RpcRequest::mutation(methods::SESSION_START, json!({}), "key");
         validate_request(&request).unwrap();
+    }
+
+    #[test]
+    fn remote_control_mutations_require_idempotency_but_observation_does_not() {
+        assert!(method_requires_idempotency(methods::SHELL_WRITE));
+        assert!(method_requires_idempotency(methods::GUI_CLICK));
+        assert!(!method_requires_idempotency(methods::SHELL_READ));
+        assert!(!method_requires_idempotency(methods::GUI_SCREENSHOT));
     }
 
     #[test]
