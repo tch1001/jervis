@@ -40,6 +40,47 @@ def list_nth_z : List A → Int → Option A
   | [], _ => none
   | hd :: tl, n => if n = 0 then some hd else list_nth_z tl (n - 1)
 
+/-- `Coqlib.list_nth_z_in`. -/
+theorem list_nth_z_in {l : List A} {n : Int} {x : A}
+    (h : list_nth_z l n = some x) : x ∈ l := by
+  induction l generalizing n with
+  | nil => simp [list_nth_z] at h
+  | cons head tail ih =>
+      simp only [list_nth_z] at h
+      by_cases hn : n = 0
+      · rw [if_pos hn] at h
+        cases h
+        exact List.Mem.head _
+      · rw [if_neg hn] at h
+        exact List.mem_cons_of_mem head (ih h)
+
+/-- `Coqlib.list_nth_z_map`. -/
+theorem list_nth_z_map (f : A → B) (l : List A) (n : Int) :
+    list_nth_z (l.map f) n = (list_nth_z l n).map f := by
+  induction l generalizing n with
+  | nil => rfl
+  | cons head tail ih =>
+      simp only [List.map_cons, list_nth_z]
+      by_cases hn : n = 0
+      · simp [hn]
+      · simp [hn, ih]
+
+/-- `Coqlib.list_nth_z_range`. -/
+theorem list_nth_z_range {l : List A} {n : Int} {x : A}
+    (h : list_nth_z l n = some x) :
+    0 ≤ n ∧ n < list_length_z l := by
+  induction l generalizing n with
+  | nil => simp [list_nth_z] at h
+  | cons head tail ih =>
+      simp only [list_nth_z] at h
+      by_cases hn : n = 0
+      · subst n
+        simp [list_length_z]
+      · rw [if_neg hn] at h
+        have hrange := ih h
+        rw [list_length_z_cons]
+        omega
+
 /-! ### Missing Maps material: a total map over `Z`
 
   Stand-in for Coq `ZMap.t nat` (`Maps.v`), which `Maps.lean` does not

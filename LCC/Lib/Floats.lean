@@ -13,8 +13,8 @@
   `ZofB_range` from lib/IEEE754_extra.v), and the `quiet_nan_64/32` payload
   normalization (`P_mod_two_p`).  Definitions only — the `*_correct` theorem
   layer is Stage 2 (docs/flocq-strategy.md §3); validation is `#guard`-based in
-  LCC/Flocq/Tests.lean.  Still TODO: `from_parsed` (`Bparse`), `from_words`
-  (needs `Int64.ofwords`), `exact_inverse` (`Bexact_inverse`).
+  LCC/Flocq/Tests.lean.  Still TODO: `from_parsed` (`Bparse`) and
+  `exact_inverse` (`Bexact_inverse`).
 -/
 
 import LCC.Flocq.Binary
@@ -89,21 +89,63 @@ def P_mod_two_p : Pos → Nat → Int
   | .xO q, n + 1 => 2 * P_mod_two_p q n
   | .xI q, n + 1 => 2 * P_mod_two_p q n + 1
 
+/-- CompCert Zbits.v `P_mod_two_p_range`: truncating a positive integer to
+    `n` low bits produces an integer in `[0, 2^n)`. -/
+theorem P_mod_two_p_range (p : Pos) (n : Nat) :
+    0 ≤ P_mod_two_p p n ∧ P_mod_two_p p n < (2 : Int) ^ n := by
+  induction n generalizing p with
+  | zero => simp [P_mod_two_p]
+  | succ n ih =>
+    cases p with
+    | xH =>
+      simp only [P_mod_two_p]
+      have hp : (1 : Int) < 2 ^ (n + 1) := by
+        have : (0 : Int) < 2 ^ (n + 1) := Int.pow_pos (by decide)
+        rw [Int.pow_succ]
+        omega
+      omega
+    | xO p =>
+      have h := ih p
+      simp only [P_mod_two_p, Int.pow_succ]
+      omega
+    | xI p =>
+      have h := ih p
+      simp only [P_mod_two_p, Int.pow_succ]
+      omega
+
+/-- Floats.v `normalized_nan`, in the form used by both IEEE formats: an
+    `n`-bit truncated payload is a valid NaN payload at precision `n + 1`.
+    As in Coq, truncation may yield zero; `Pos.ofNat2 0 = 1`, which is valid. -/
+theorem normalized_nan (p : Pos) (n : Nat) (hn : 0 < n) :
+    Flocq.nan_pl (n + 1) (Pos.ofNat2 (P_mod_two_p p n).toNat) = true := by
+  obtain ⟨h0, hlt⟩ := P_mod_two_p_range p n
+  have hcast : ((2 ^ n : Nat) : Int) = (2 : Int) ^ n := by
+    rw [Int.natCast_pow]
+    rfl
+  simp only [Flocq.nan_pl, decide_eq_true_eq]
+  by_cases hz : P_mod_two_p p n = 0
+  · rw [hz]
+    simp [Pos.ofNat2, Pos.digits2]
+    change 1 < n + 1
+    omega
+  · have hpos : 0 < P_mod_two_p p n := by omega
+    have hnatpos : 0 < (P_mod_two_p p n).toNat := by omega
+    have hd : (Pos.ofNat2 (P_mod_two_p p n).toNat).digits2.toNat ≤ n :=
+      Pos.digits2_le_iff.mpr (by
+        rw [Pos.toNat_ofNat2 _ hnatpos]
+        omega)
+    omega
+
 /-- Floats.v `quiet_nan_64_payload`: set the quiet bit (bit 51) and truncate to
     52 bits.  Coq's `Z.to_pos` is `Pos.ofNat2 ∘ Int.toNat` here (the argument
     has its bit 51 set, hence is positive). -/
 def quiet_nan_64_payload (p : Pos) : Pos :=
   Pos.ofNat2 (P_mod_two_p (Pos.lor p (Pos.iterXO 51 .xH)) 52).toNat
 
-/-- Floats.v `quiet_nan_64`.  Deviation: Coq discharges the `nan_pl`
-    obligation once and for all with `normalized_nan` (Stage-2 material); we
-    re-check the decidable `nan_pl` at runtime, with an unreachable fallback to
-    the architecture default NaN. -/
+/-- Floats.v `quiet_nan_64`, with its `nan_pl` obligation discharged by
+    `normalized_nan`, as in CompCert. -/
 def quiet_nan_64 (sp : Bool × Pos) : { x : Float // x.is_nan = true } :=
-  if h : Flocq.nan_pl 53 (quiet_nan_64_payload sp.2) = true then
-    ⟨.B754_nan sp.1 (quiet_nan_64_payload sp.2) h, rfl⟩
-  else
-    ⟨.B754_nan true (Pos.iterXO 51 .xH) (by decide), rfl⟩  -- unreachable
+  ⟨.B754_nan sp.1 (quiet_nan_64_payload sp.2) (normalized_nan _ 52 (by decide)), rfl⟩
 
 /-- Floats.v `quiet_nan_32_payload` (quiet bit 22, truncation to 23 bits). -/
 def quiet_nan_32_payload (p : Pos) : Pos :=
@@ -111,10 +153,7 @@ def quiet_nan_32_payload (p : Pos) : Pos :=
 
 /-- Floats.v `quiet_nan_32` (cf. `quiet_nan_64` above). -/
 def quiet_nan_32 (sp : Bool × Pos) : { x : Float32' // x.is_nan = true } :=
-  if h : Flocq.nan_pl 24 (quiet_nan_32_payload sp.2) = true then
-    ⟨.B754_nan sp.1 (quiet_nan_32_payload sp.2) h, rfl⟩
-  else
-    ⟨.B754_nan true (Pos.iterXO 22 .xH) (by decide), rfl⟩  -- unreachable
+  ⟨.B754_nan sp.1 (quiet_nan_32_payload sp.2) (normalized_nan _ 23 (by decide)), rfl⟩
 
 /-! ## Boolean-valued comparisons — Floats.v `cmp_of_comparison` and its lemmas
     (defined outside the `Float`/`Float32` modules in Coq too). -/
@@ -248,6 +287,66 @@ theorem of_to_bits (f : Float) : of_bits (to_bits f) = f :=
 theorem to_of_bits (b : Int64) : to_bits (of_bits b) = b :=
   Flocq.bits_of_b64_of_bits b
 
+/-- Floats.v `Float.from_words`: construct a double from its high and low
+    32-bit words. -/
+def from_words (hi lo : Int32) : Float := of_bits (I64.ofwords hi lo)
+
+/-- The concrete representation of `from_words hi lo` is precisely the
+    concatenation assembled by `Int64.ofwords`. -/
+theorem to_bits_from_words (hi lo : Int32) :
+    to_bits (from_words hi lo) = I64.ofwords hi lo :=
+  to_of_bits _
+
+/-- Projecting the high word after `from_words` recovers the supplied high
+    word. -/
+@[simp] theorem hiword_to_bits_from_words (hi lo : Int32) :
+    I64.hiword (to_bits (from_words hi lo)) = hi := by
+  rw [to_bits_from_words, I64.hi_ofwords]
+
+/-- Projecting the low word after `from_words` recovers the supplied low
+    word. -/
+@[simp] theorem loword_to_bits_from_words (hi lo : Int32) :
+    I64.loword (to_bits (from_words hi lo)) = lo := by
+  rw [to_bits_from_words, I64.lo_ofwords]
+
+/-- Two `from_words` values are equal exactly when both constituent words are
+    equal.  This makes the injectivity inherited from the concrete IEEE bit
+    representation explicit at the `Float` API boundary. -/
+theorem from_words_eq_iff {hi₁ lo₁ hi₂ lo₂ : Int32} :
+    from_words hi₁ lo₁ = from_words hi₂ lo₂ ↔ hi₁ = hi₂ ∧ lo₁ = lo₂ := by
+  constructor
+  · intro h
+    have hb := congrArg to_bits h
+    constructor
+    · have := congrArg I64.hiword hb
+      simpa using this
+    · have := congrArg I64.loword hb
+      simpa using this
+  · rintro ⟨rfl, rfl⟩
+    rfl
+
+/-- `Float.from_words` is injective in the pair of its arguments. -/
+theorem from_words_injective : Function.Injective (fun p : Int32 × Int32 =>
+    from_words p.1 p.2) := by
+  intro x y h
+  apply Prod.ext
+  · exact (from_words_eq_iff.mp h).1
+  · exact (from_words_eq_iff.mp h).2
+
+/-- Splitting a double's bits and rebuilding it with `from_words` is an exact
+    round trip, stated first for an arbitrary concrete representation. -/
+theorem from_words_hiword_loword_bits (b : Int64) :
+    from_words (I64.hiword b) (I64.loword b) = of_bits b := by
+  unfold from_words
+  rw [I64.ofwords_recompose]
+
+/-- Splitting a double's bits and rebuilding it with `from_words` is an exact
+    float round trip.  This is the float-level counterpart of
+    `I64.ofwords_recompose`. -/
+theorem from_words_hiword_loword (f : Float) :
+    from_words (I64.hiword (to_bits f)) (I64.loword (to_bits f)) = f := by
+  rw [from_words_hiword_loword_bits, of_to_bits]
+
 /-- Floats.v `Float.cmp_swap`. -/
 theorem cmp_swap (c : Comparison) (x y : Float) :
     cmp (swapComparison c) x y = cmp c y x := by
@@ -375,20 +474,37 @@ def of_longu (n : Int64) : Float := BofZ (I64.unsigned n)
 /-- Floats.v `Float.expand_nan_payload := Pos.shiftl_nat p 29`. -/
 def expand_nan_payload (p : Pos) : Pos := Pos.shiftl_nat p 29
 
-/-- Floats.v `Float.expand_nan`.  Deviation: Coq's `expand_nan_proof`
-    (`nan_pl 24 p → nan_pl 53 (expand_nan_payload p)`) is Stage-2; we re-check
-    `nan_pl` at runtime with an unreachable `default_nan` fallback. -/
-def expand_nan (s : Bool) (p : Pos) : { x : Float // x.is_nan = true } :=
-  if h : Flocq.nan_pl 53 (expand_nan_payload p) = true then
-    ⟨.B754_nan s (expand_nan_payload p) h, rfl⟩
-  else default_nan  -- unreachable
+/-- Left shifting a positive by `n` increases its binary digit count by `n`.
+    This is the arithmetic core of CompCert's `expand_nan_proof`. -/
+private theorem digits2_shiftl_nat (p : Pos) (n : Nat) :
+    (p.shiftl_nat n).digits2.toNat = p.digits2.toNat + n := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    simp only [Pos.shiftl_nat, Pos.digits2, Pos.toNat_succ]
+    rw [ih]
+    omega
+
+/-- Floats.v `Float.expand_nan_proof`: widening a valid binary32 NaN payload
+    by 29 bits produces a valid binary64 NaN payload. -/
+theorem expand_nan_proof (p : Pos) (h : Flocq.nan_pl 24 p = true) :
+    Flocq.nan_pl 53 (expand_nan_payload p) = true := by
+  simp only [Flocq.nan_pl, decide_eq_true_eq] at h ⊢
+  rw [expand_nan_payload, digits2_shiftl_nat]
+  omega
+
+/-- Floats.v `Float.expand_nan`, constructed directly from
+    `expand_nan_proof`. -/
+def expand_nan (s : Bool) (p : Pos) (h : Flocq.nan_pl 24 p = true) :
+    { x : Float // x.is_nan = true } :=
+  ⟨.B754_nan s (expand_nan_payload p) (expand_nan_proof p h), rfl⟩
 
 /-- Floats.v `Float.of_single_nan`. -/
 def of_single_nan (f : Float32') : { x : Float // x.is_nan = true } :=
   match f with
-  | .B754_nan s p _ =>
+  | .B754_nan s p h =>
     if Archi.float_conversion_default_nan then default_nan
-    else if Archi.float_of_single_preserves_sNaN then expand_nan s p
+    else if Archi.float_of_single_preserves_sNaN then expand_nan s p h
     else quiet_nan_64 (s, expand_nan_payload p)
   | _ => default_nan
 
@@ -400,8 +516,8 @@ def of_single : Float32' → Float := Bconv of_single_nan .mode_NE
 def reduce_nan_payload (p : Pos) : Pos :=
   Pos.shiftr_nat (quiet_nan_64_payload p) 29
 
--- TODO(flocq-strategy, Stage 2+): from_parsed (Bparse), from_words (needs
--- Int64.ofwords), exact_inverse (Bexact_inverse) — see docs/flocq-strategy.md §1.
+-- TODO(flocq-strategy, Stage 2+): from_parsed (Bparse), exact_inverse
+-- (Bexact_inverse) — see docs/flocq-strategy.md §1.
 
 end Float
 
@@ -460,6 +576,45 @@ theorem of_to_bits (f : Float32') : of_bits (to_bits f) = f :=
 /-- Floats.v `Float32.to_of_bits`: `to_bits (of_bits b) = b`. -/
 theorem to_of_bits (b : Int32) : to_bits (of_bits b) = b :=
   Flocq.bits_of_b32_of_bits b
+
+/-- `Float32'.to_bits` is injective: equal encodings imply equal floats,
+    including identical NaN signs and payloads. -/
+theorem to_bits_injective : Function.Injective to_bits := by
+  intro x y h
+  rw [← of_to_bits x, ← of_to_bits y, h]
+
+/-- Every 32-bit word is the concrete representation of a binary32 value. -/
+theorem to_bits_surjective : Function.Surjective to_bits := by
+  intro b
+  exact ⟨of_bits b, to_of_bits b⟩
+
+/-- The exact IEEE-754 binary32 representation is a bijection between
+    `Float32'` values (including signed zeros and NaN payloads) and 32-bit
+    words.  This packages CompCert's `of_to_bits`/`to_of_bits` laws. -/
+theorem to_bits_bijective :
+    Function.Injective to_bits ∧ Function.Surjective to_bits :=
+  ⟨to_bits_injective, to_bits_surjective⟩
+
+/-- `Float32'.of_bits` is injective. -/
+theorem of_bits_injective : Function.Injective of_bits := by
+  intro a b h
+  have := congrArg to_bits h
+  simpa only [to_of_bits] using this
+
+/-- Equality of binary32 values is exactly equality of their concrete bit
+    representations. -/
+theorem to_bits_eq_iff {x y : Float32'} : to_bits x = to_bits y ↔ x = y := by
+  constructor
+  · intro h
+    exact to_bits_injective h
+  · exact congrArg to_bits
+
+/-- Equality after decoding is exactly equality of the source bit patterns. -/
+theorem of_bits_eq_iff {a b : Int32} : of_bits a = of_bits b ↔ a = b := by
+  constructor
+  · intro h
+    exact of_bits_injective h
+  · exact congrArg of_bits
 
 /-- Floats.v `Float32.cmp_swap`. -/
 theorem cmp_swap (c : Comparison) (x y : Float32') :

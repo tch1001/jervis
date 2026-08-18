@@ -19,8 +19,7 @@
   - Bit-width arguments (`zero_ext`, `sign_ext`, ...) are `Nat`, following
     `LCC.I32.zero_ext` (Coq uses `Z`).
   - Float/Float32 arithmetic and int↔float conversions come from
-    LCC/Lib/Floats.lean (`Float.add`, `Float.to_int`, ...); only
-    `Float.from_words` is still missing there and is gap-filled below.
+    LCC/Lib/Floats.lean (`Float.add`, `Float.to_int`, `Float.from_words`, ...).
 -/
 import LCC.Common.AST
 
@@ -39,119 +38,6 @@ namespace I32
 -- `mulhs`/`mulhu` moved to LCC/Lib/Integers.lean (wave-4 Integers extension).
 
 end I32
-
-namespace I64
-
-/-- Integers.v `Int64.iwordsize'`: the wordsize (64) as a 32-bit integer. -/
-def iwordsize' : Int32 := I32.repr 64
-
-/-- Integers.v `Int64.shl'`: left shift by a 32-bit amount. -/
-def shl' (x : Int64) (y : Int32) : Int64 := shl x (repr (I32.unsigned y))
-
-/-- Integers.v `Int64.shr'`: arithmetic right shift by a 32-bit amount. -/
-def shr' (x : Int64) (y : Int32) : Int64 := shr x (repr (I32.unsigned y))
-
-/-- Integers.v `Int64.shru'`: logical right shift by a 32-bit amount. -/
-def shru' (x : Int64) (y : Int32) : Int64 := shru x (repr (I32.unsigned y))
-
-/-- Integers.v `Int64.rol` (cf. `I32.rol`). -/
-def rol (x y : Int64) : Int64 := x.rotateLeft y.toNat
-
-/-- Integers.v `Int64.ror` (cf. `I32.ror`). -/
-def ror (x y : Int64) : Int64 := x.rotateRight y.toNat
-
-/-- Integers.v `Int64.rolm`: rotate-left and mask. -/
-def rolm (x a m : Int64) : Int64 := and (rol x a) m
-
-/-- Integers.v `Int64.mulhs` (cf. `I32.mulhs`). -/
-def mulhs (x y : Int64) : Int64 := repr ((signed x * signed y).fdiv modulus)
-
-/-- Integers.v `Int64.mulhu` (cf. `I32.mulhu`). -/
-def mulhu (x y : Int64) : Int64 := repr ((unsigned x * unsigned y).fdiv modulus)
-
-/-- Integers.v `Int64.mul'`: full 64-bit product of two 32-bit integers. -/
-def mul' (x y : Int32) : Int64 := repr (I32.unsigned x * I32.unsigned y)
-
-/-- Integers.v `Int64.zero_ext` (cf. `I32.zero_ext`). -/
-def zero_ext (n : Nat) (x : Int64) : Int64 := (x.setWidth n).setWidth 64
-
-/-- Integers.v `Int64.sign_ext` (cf. `I32.sign_ext`). -/
-def sign_ext (n : Nat) (x : Int64) : Int64 := (x.setWidth n).signExtend 64
-
-/-- Integers.v `Int64.cmp`: signed comparison (cf. `I32.cmp`). -/
-def cmp : Comparison → Int64 → Int64 → Bool
-  | .Ceq, x, y => eq x y
-  | .Cne, x, y => !(eq x y)
-  | .Clt, x, y => lt x y
-  | .Cle, x, y => !(lt y x)
-  | .Cgt, x, y => lt y x
-  | .Cge, x, y => !(lt x y)
-
-/-- Integers.v `Int64.cmpu`: unsigned comparison (cf. `I32.cmpu`). -/
-def cmpu : Comparison → Int64 → Int64 → Bool
-  | .Ceq, x, y => eq x y
-  | .Cne, x, y => !(eq x y)
-  | .Clt, x, y => ltu x y
-  | .Cle, x, y => !(ltu y x)
-  | .Cgt, x, y => ltu y x
-  | .Cge, x, y => !(ltu x y)
-
-/-- `Int64.eq_true` (cf. `I32.eq_true`). -/
-theorem eq_true (x : Int64) : eq x x = true := by simp [eq]
-
-/-- `Int64.eq_false` (cf. `I32.eq_false`). -/
-theorem eq_false (x y : Int64) (h : x ≠ y) : eq x y = false := by
-  show (x == y) = false
-  cases hb : (x == y) with
-  | false => rfl
-  | true => exact absurd (eq_of_beq hb) h
-
-/-- `Int64.eq_sym` (cf. `I32.eq_sym`). -/
-theorem eq_sym (x y : Int64) : eq x y = eq y x := by
-  by_cases h : x = y
-  · subst h; rfl
-  · rw [eq_false x y h, eq_false y x (fun hc => h hc.symm)]
-
-/-- `Int64.same_if_eq` (cf. `I32.same_if_eq`). -/
-theorem same_if_eq (x y : Int64) (h : eq x y = true) : x = y :=
-  eq_of_beq h
-
-/-- `Int64.negate_cmp` (cf. `I32.negate_cmp`). -/
-theorem negate_cmp (c : Comparison) (x y : Int64) :
-    cmp (negateComparison c) x y = !(cmp c x y) := by
-  cases c <;> simp [cmp, negateComparison]
-
-/-- `Int64.negate_cmpu` (cf. `I32.negate_cmpu`). -/
-theorem negate_cmpu (c : Comparison) (x y : Int64) :
-    cmpu (negateComparison c) x y = !(cmpu c x y) := by
-  cases c <;> simp [cmpu, negateComparison]
-
-/-- `Int64.swap_cmp` (cf. `I32.swap_cmp`). -/
-theorem swap_cmp (c : Comparison) (x y : Int64) :
-    cmp (swapComparison c) x y = cmp c y x := by
-  cases c <;> simp [cmp, swapComparison, eq_sym x y]
-
-/-- `Int64.swap_cmpu` (cf. `I32.swap_cmpu`). -/
-theorem swap_cmpu (c : Comparison) (x y : Int64) :
-    cmpu (swapComparison c) x y = cmpu c y x := by
-  cases c <;> simp [cmpu, swapComparison, eq_sym x y]
-
-end I64
-
-/-! ## Missing `Float` operation
-
-  Floats.v operation used by Values.v that LCC/Lib/Floats.lean lists as TODO
-  (`from_words`); its Coq definition is exactly `of_bits ∘ Int64.ofwords`,
-  both of which exist, so it is gap-filled here.
-  TODO(floats): move to LCC/Lib/Floats.lean with the rest of the module. -/
-
-namespace Float
-
-/-- Floats.v `Float.from_words`: recombine a double from its two 32-bit
-    halves (`of_bits (Int64.ofwords hi lo)`). -/
-def from_words (hi lo : Int32) : Float := of_bits (I64.ofwords hi lo)
-
-end Float
 
 /-! ## Blocks -/
 
@@ -268,6 +154,14 @@ theorem negate_cmpu (c : Comparison) (x y : Ptrofs) :
 /-- `Ptrofs.swap_cmpu` (via `I64.swap_cmpu`). -/
 theorem swap_cmpu (c : Comparison) (x y : Ptrofs) :
     cmpu (swapComparison c) x y = cmpu c y x := I64.swap_cmpu c x y
+
+/-- `Ptrofs.translate_cmpu`: translating two offsets by the same delta
+    preserves unsigned comparison when neither translated offset overflows. -/
+theorem translate_cmpu (c : Comparison) (x y d : Ptrofs)
+    (hx : 0 ≤ unsigned x + unsigned d ∧ unsigned x + unsigned d ≤ max_unsigned)
+    (hy : 0 ≤ unsigned y + unsigned d ∧ unsigned y + unsigned d ≤ max_unsigned) :
+    cmpu c (add x d) (add y d) = cmpu c x y :=
+  I64.translate_cmpu c x y d hx hy
 
 end POfs
 
@@ -696,9 +590,23 @@ def modu (v1 v2 : Val) : Option Val :=
       if I32.eq n2 I32.zero then none else some (Vint (I32.modu n1 n2))
   | _, _ => none
 
--- TODO(integers): `add_carry`, `sub_overflow`, `negative`, `shr_carry`,
--- `shrx` need `Int.add_carry`/`Int.sub_overflow`/`Int.negative`/
--- `Int.shr_carry`/`Int.shrx`, none of which are in LCC/Lib/Integers.lean yet.
+/-- Values.v `Val.add_carry`. -/
+def add_carry (v1 v2 cin : Val) : Val :=
+  match v1, v2, cin with
+  | Vint n1, Vint n2, Vint c => Vint (I32.add_carry n1 n2 c)
+  | _, _, _ => Vundef
+
+/-- Values.v `Val.sub_overflow`. -/
+def sub_overflow (v1 v2 : Val) : Val :=
+  match v1, v2 with
+  | Vint n1, Vint n2 => Vint (I32.sub_overflow n1 n2 I32.zero)
+  | _, _ => Vundef
+
+/-- Values.v `Val.negative`. -/
+def negative (v : Val) : Val :=
+  match v with
+  | Vint n => Vint (I32.negative n)
+  | _ => Vundef
 
 /-- Values.v `Val.and`. -/
 def and (v1 v2 : Val) : Val :=
@@ -731,6 +639,20 @@ def shr (v1 v2 : Val) : Val :=
   | Vint n1, Vint n2 =>
       if I32.ltu n2 I32.iwordsize then Vint (I32.shr n1 n2) else Vundef
   | _, _ => Vundef
+
+/-- Values.v `Val.shr_carry`. -/
+def shr_carry (v1 v2 : Val) : Val :=
+  match v1, v2 with
+  | Vint n1, Vint n2 =>
+      if I32.ltu n2 I32.iwordsize then Vint (I32.shr_carry n1 n2) else Vundef
+  | _, _ => Vundef
+
+/-- Values.v `Val.shrx`. -/
+def shrx (v1 v2 : Val) : Option Val :=
+  match v1, v2 with
+  | Vint n1, Vint n2 =>
+      if I32.ltu n2 (I32.repr 31) then some (Vint (I32.shrx n1 n2)) else none
+  | _, _ => none
 
 /-- Values.v `Val.shru`. -/
 def shru (v1 v2 : Val) : Val :=
@@ -830,6 +752,36 @@ def hiword (v : Val) : Val :=
   match v with
   | Vlong n => Vint (I64.hiword n)
   | _ => Vundef
+
+/-- Value-level counterpart of `Int64.lo_ofwords`. -/
+theorem loword_longofwords (hi lo : Int32) :
+    loword (longofwords (Vint hi) (Vint lo)) = Vint lo := by
+  exact congrArg Vint (I64.lo_ofwords hi lo)
+
+/-- Value-level counterpart of `Int64.hi_ofwords`. -/
+theorem hiword_longofwords (hi lo : Int32) :
+    hiword (longofwords (Vint hi) (Vint lo)) = Vint hi := by
+  exact congrArg Vint (I64.hi_ofwords hi lo)
+
+/-- Value-level counterpart of `Int64.ofwords_recompose`. -/
+theorem longofwords_recompose (n : Int64) :
+    longofwords (hiword (Vlong n)) (loword (Vlong n)) = Vlong n := by
+  exact congrArg Vlong (I64.ofwords_recompose n)
+
+/-- Two well-typed `longofwords` values are equal exactly when both input
+    words are equal. -/
+theorem longofwords_eq_iff (xh xl yh yl : Int32) :
+    longofwords (Vint xh) (Vint xl) = longofwords (Vint yh) (Vint yl) ↔
+      xh = yh ∧ xl = yl := by
+  simpa only [longofwords, Val.Vlong.injEq] using
+    I64.ofwords_eq_iff xh xl yh yl
+
+/-- Injectivity eliminator for well-typed `longofwords` values. -/
+theorem longofwords_inj {xh xl yh yl : Int32}
+    (h : longofwords (Vint xh) (Vint xl) =
+      longofwords (Vint yh) (Vint yl)) :
+    xh = yh ∧ xl = yl :=
+  (longofwords_eq_iff xh xl yh yl).mp h
 
 /-- Values.v `Val.negl`. -/
 def negl (v : Val) : Val :=
@@ -986,9 +938,24 @@ def modlu (v1 v2 : Val) : Option Val :=
       if I64.eq n2 I64.zero then none else some (Vlong (I64.modu n1 n2))
   | _, _ => none
 
--- TODO(integers): `addl_carry`, `subl_overflow`, `negativel`, `shrxl`,
--- `shrl_carry` need `Int64.add_carry`/`Int64.sub_overflow`/`Int64.negative`/
--- `Int64.shrx'`/`Int64.shr_carry'`.
+/-- Values.v `Val.addl_carry`. -/
+def addl_carry (v1 v2 cin : Val) : Val :=
+  match v1, v2, cin with
+  | Vlong n1, Vlong n2, Vlong c => Vlong (I64.add_carry n1 n2 c)
+  | _, _, _ => Vundef
+
+/-- Values.v `Val.subl_overflow`. -/
+def subl_overflow (v1 v2 : Val) : Val :=
+  match v1, v2 with
+  | Vlong n1, Vlong n2 =>
+      Vint (I32.repr (I64.unsigned (I64.sub_overflow n1 n2 I64.zero)))
+  | _, _ => Vundef
+
+/-- Values.v `Val.negativel`. -/
+def negativel (v : Val) : Val :=
+  match v with
+  | Vlong n => Vint (I32.repr (I64.unsigned (I64.negative n)))
+  | _ => Vundef
 
 /-- Values.v `Val.andl`. -/
 def andl (v1 v2 : Val) : Val :=
@@ -1027,6 +994,23 @@ def shrlu (v1 v2 : Val) : Val :=
   match v1, v2 with
   | Vlong n1, Vint n2 =>
       if I32.ltu n2 I64.iwordsize' then Vlong (I64.shru' n1 n2) else Vundef
+  | _, _ => Vundef
+
+/-- Values.v `Val.shrxl`: signed division by a power of two, with a
+    32-bit shift count restricted below 63. -/
+def shrxl (v1 v2 : Val) : Option Val :=
+  match v1, v2 with
+  | Vlong n1, Vint n2 =>
+      if I32.ltu n2 (I32.repr 63) then some (Vlong (I64.shrx' n1 n2)) else none
+  | _, _ => none
+
+/-- Values.v `Val.shrl_carry`. -/
+def shrl_carry (v1 v2 : Val) : Val :=
+  match v1, v2 with
+  | Vlong n1, Vint n2 =>
+      if I32.ltu n2 I64.iwordsize'
+      then Vlong (I64.shr_carry' n1 n2)
+      else Vundef
   | _, _ => Vundef
 
 /-- Values.v `Val.roll`. -/
@@ -1484,8 +1468,288 @@ theorem mul_pow2 (x : Val) (n logn : Int32) (h : I32.is_power2 n = some logn) :
        = if I32.ltu logn I32.iwordsize then Vint (I32.shl i logn) else Vundef
     rw [I32.is_power2_range n logn h, if_pos rfl, I32.mul_pow2 i n logn h]
 
--- TODO(integers): `mods_divs`, `modls_divls` need `Int.mods_divs` /
--- `Int64.mods_divs` (signed div/mod relation), not yet in Integers.lean.
+/-- Values.v `Val.shl_rolm`: a valid left shift is rotate-and-mask. -/
+theorem shl_rolm (x : Val) (n : Int32) (h : I32.ltu n I32.iwordsize = true) :
+    shl x (Vint n) = rolm x n (I32.shl I32.mone n) := by
+  cases x <;> try rfl
+  case Vint i =>
+    simp only [shl, h, if_pos, rolm]
+    exact congrArg Vint (I32.shl_rolm i n h)
+
+/-- Values.v `Val.shru_rolm`: a valid logical right shift is
+    rotate-and-mask. -/
+theorem shru_rolm (x : Val) (n : Int32) (h : I32.ltu n I32.iwordsize = true) :
+    shru x (Vint n) =
+      rolm x (I32.sub I32.iwordsize n) (I32.shru I32.mone n) := by
+  cases x <;> try rfl
+  case Vint i =>
+    simp only [shru, h, if_pos, rolm]
+    exact congrArg Vint (I32.shru_rolm i n h)
+
+/-- Values.v `Val.mods_divs`. -/
+theorem mods_divs (x y z : Val) (h : mods x y = some z) :
+    ∃ v, divs x y = some v ∧ z = sub x (mul v y) := by
+  cases x <;> cases y <;> try { simp [mods] at h }
+  case Vint.Vint n₁ n₂ =>
+    simp only [mods] at h
+    split at h
+    · contradiction
+    · rename_i hb
+      cases h
+      refine ⟨Vint (I32.divs n₁ n₂), ?_, ?_⟩
+      · simp [divs, hb]
+      · exact congrArg Vint (I32.mods_divs n₁ n₂)
+
+/-- Values.v `Val.divs_pow2`: signed division by a recognized 32-bit power
+    of two agrees with truncating arithmetic shift. -/
+theorem divs_pow2 (x : Val) (n logn : Int32) (y : Val)
+    (hp : I32.is_power2 n = some logn)
+    (hr : I32.ltu logn (I32.repr 31) = true)
+    (hd : divs x (Vint n) = some y) :
+    shrx x (Vint logn) = some y := by
+  cases x <;> try { simp [divs] at hd }
+  case Vint i =>
+    simp only [divs] at hd
+    split at hd
+    · contradiction
+    · cases hd
+      simp only [shrx, hr, if_pos]
+      exact congrArg (fun z => some (Vint z))
+        (I32.divs_pow2 i n logn hp).symm
+
+/-- Values.v `Val.divu_pow2`: unsigned division by a recognized 32-bit
+    power of two agrees with logical right shift. -/
+theorem divu_pow2 (x : Val) (n logn : Int32) (y : Val)
+    (hp : I32.is_power2 n = some logn)
+    (hd : divu x (Vint n) = some y) :
+    shru x (Vint logn) = y := by
+  cases x <;> try { simp [divu] at hd }
+  case Vint i =>
+    simp only [divu] at hd
+    split at hd
+    · contradiction
+    · cases hd
+      simp only [shru, I32.is_power2_range n logn hp, if_pos]
+      exact congrArg Vint (I32.divu_pow2 i n logn hp).symm
+
+/-- Values.v `Val.modu_pow2`: unsigned remainder by a recognized 32-bit
+    power of two agrees with masking by one less than the divisor. -/
+theorem modu_pow2 (x : Val) (n logn : Int32) (y : Val)
+    (hp : I32.is_power2 n = some logn)
+    (hm : modu x (Vint n) = some y) :
+    and x (Vint (I32.sub n I32.one)) = y := by
+  cases x <;> try { simp [modu] at hm }
+  case Vint i =>
+    simp only [modu] at hm
+    split at hm
+    · contradiction
+    · cases hm
+      exact congrArg Vint (I32.modu_and i n logn hp).symm
+
+/-- Values.v `Val.modls_divls`. -/
+theorem modls_divls (x y z : Val) (h : modls x y = some z) :
+    ∃ v, divls x y = some v ∧ z = subl x (mull v y) := by
+  cases x <;> cases y <;> try { simp [modls] at h }
+  case Vlong.Vlong n₁ n₂ =>
+    simp only [modls] at h
+    split at h
+    · contradiction
+    · rename_i hb
+      cases h
+      refine ⟨Vlong (I64.divs n₁ n₂), ?_, ?_⟩
+      · simp [divls, hb]
+      · exact congrArg Vlong (I64.mods_divs n₁ n₂)
+
+/-- Values.v `Val.modlu_pow2`: unsigned modulus by a power of two is
+    equivalent to masking with one less than that power. -/
+theorem modlu_pow2 (x : Val) (n logn : Int64) (y : Val)
+    (hp : I64.is_power2 n = some logn) (hm : modlu x (Vlong n) = some y) :
+    andl x (Vlong (I64.sub n I64.one)) = y := by
+  cases x <;> try { simp [modlu] at hm }
+  case Vlong i =>
+    simp only [modlu] at hm
+    split at hm
+    · contradiction
+    · cases hm
+      exact congrArg Vlong (I64.modu_and i n logn hp).symm
+
+/-- Values.v `Val.divlu_pow2`: unsigned division by a power of two is a
+    logical right shift by its 32-bit logarithm. -/
+theorem divlu_pow2 (x : Val) (n : Int64) (logn : Int32) (y : Val)
+    (hp : I64.is_power2' n = some logn)
+    (hd : divlu x (Vlong n) = some y) :
+    shrlu x (Vint logn) = y := by
+  cases x <;> try { simp [divlu] at hd }
+  case Vlong i =>
+    simp only [divlu] at hd
+    split at hd
+    · contradiction
+    · cases hd
+      simp only [shrlu]
+      rw [I64.is_power2'_range n logn hp]
+      simp only [if_pos]
+      exact congrArg Vlong (I64.divu_pow2' i n logn hp).symm
+
+/-- Values.v `Val.divls_pow2`: signed division by a power of two is the
+    corresponding truncating signed shift. -/
+theorem divls_pow2 (x : Val) (n : Int64) (logn : Int32) (y : Val)
+    (hp : I64.is_power2' n = some logn)
+    (hr : I32.ltu logn (I32.repr 63) = true)
+    (hd : divls x (Vlong n) = some y) :
+    shrxl x (Vint logn) = some y := by
+  cases x <;> try { simp [divls] at hd }
+  case Vlong i =>
+    simp only [divls] at hd
+    split at hd
+    · contradiction
+    · cases hd
+      simp only [shrxl, hr, if_pos]
+      congr 2
+      unfold I64.shrx'
+      congr 1
+      rw [I64.shl'_one_two_p]
+      have hc := I64.is_power2'_correct n logn hp
+      rw [show ((2 ^ logn.toNat : Nat) : Int) = I64.unsigned n by
+        exact hc.symm, I64.repr_unsigned]
+
+/-- Values.v `Val.shrxl_carry`: truncating signed division is arithmetic
+    right shift plus the discarded-bit carry. -/
+theorem shrxl_carry (x y z : Val) (h : shrxl x y = some z) :
+    addl (shrl x y) (shrl_carry x y) = z := by
+  cases x <;> cases y <;> try { simp [shrxl] at h }
+  case Vlong.Vint n count =>
+    simp only [shrxl] at h
+    split at h
+    · rename_i hr
+      cases h
+      have hr64 : I32.ltu count I64.iwordsize' = true := by
+        show BitVec.ult count I64.iwordsize' = true
+        rw [BitVec.ult_eq_decide]
+        have h63 : count.toNat < 63 := by
+          have h1 := hr
+          change BitVec.ult count (I32.repr 63) = true at h1
+          rw [BitVec.ult_eq_decide] at h1
+          have e : (I32.repr 63).toNat = 63 := by decide
+          rw [e] at h1
+          exact of_decide_eq_true h1
+        have e : I64.iwordsize'.toNat = 64 := by decide
+        rw [e]
+        exact decide_eq_true (by omega)
+      simp only [shrl, shrl_carry, hr64, if_pos, addl]
+      exact congrArg Vlong (I64.shrx'_carry n count hr).symm
+    · contradiction
+
+/-- Values.v `Val.shrx_carry`: truncating 32-bit signed division is
+    arithmetic right shift plus the discarded-bit carry. -/
+theorem shrx_carry (x y z : Val) (h : shrx x y = some z) :
+    add (shr x y) (shr_carry x y) = z := by
+  cases x <;> cases y <;> try { simp [shrx] at h }
+  case Vint.Vint n count =>
+    simp only [shrx] at h
+    split at h
+    · rename_i hr
+      cases h
+      have hr32 : I32.ltu count I32.iwordsize = true := by
+        show BitVec.ult count I32.iwordsize = true
+        rw [BitVec.ult_eq_decide]
+        have h31 : count.toNat < 31 := by
+          have h1 := hr
+          change BitVec.ult count (I32.repr 31) = true at h1
+          rw [BitVec.ult_eq_decide] at h1
+          have e : (I32.repr 31).toNat = 31 := by decide
+          rw [e] at h1
+          exact of_decide_eq_true h1
+        have e : I32.iwordsize.toNat = 32 := by decide
+        rw [e]
+        exact decide_eq_true (by omega)
+      simp only [shr, shr_carry, hr32, if_pos, add]
+      exact congrArg Vint (I32.shrx_carry n count hr).symm
+    · contradiction
+
+/-- Values.v `Val.shrx_shr`: a successful truncating signed shift exposes
+    its integer operands and equals arithmetic shift of the corrected
+    dividend. -/
+theorem shrx_shr (x y z : Val) (h : shrx x y = some z) :
+    ∃ p q : Int32, x = Vint p ∧ y = Vint q ∧
+      z = shr (if I32.lt p I32.zero
+               then add x (Vint (I32.sub (I32.shl I32.one q) I32.one))
+               else x) (Vint q) := by
+  cases x <;> cases y <;> try { simp [shrx] at h }
+  case Vint.Vint n count =>
+    simp only [shrx] at h
+    split at h
+    · rename_i hr
+      cases h
+      refine ⟨n, count, rfl, rfl, ?_⟩
+      have hr32 : I32.ltu count I32.iwordsize = true := by
+        show BitVec.ult count I32.iwordsize = true
+        rw [BitVec.ult_eq_decide]
+        have h31 : count.toNat < 31 := by
+          have h1 := hr
+          change BitVec.ult count (I32.repr 31) = true at h1
+          rw [BitVec.ult_eq_decide] at h1
+          have e : (I32.repr 31).toNat = 31 := by decide
+          rw [e] at h1
+          exact of_decide_eq_true h1
+        have e : I32.iwordsize.toNat = 32 := by decide
+        rw [e]
+        exact decide_eq_true (by omega)
+      rw [I32.shrx_shr n count hr]
+      cases hn : I32.lt n I32.zero <;>
+        simp [add, shr, hr32]
+    · contradiction
+
+/-- Values.v `Val.shrx_shr_2`: branch-free value-level characterization of
+    truncating signed division by a power of two. -/
+theorem shrx_shr_2 (n : Int32) (x z : Val) (h : shrx x (Vint n) = some z) :
+    z = if I32.eq n I32.zero then x else
+      shr (add x (shru (shr x (Vint (I32.repr 31)))
+                    (Vint (I32.sub (I32.repr 32) n)))) (Vint n) := by
+  cases x <;> try { simp [shrx] at h }
+  case Vint i =>
+    simp only [shrx] at h
+    split at h
+    · rename_i hr
+      cases h
+      have hnlt : n.toNat < 31 := by
+        have h1 := hr
+        change BitVec.ult n (I32.repr 31) = true at h1
+        rw [BitVec.ult_eq_decide] at h1
+        have e : (I32.repr 31).toNat = 31 := by decide
+        rw [e] at h1
+        exact of_decide_eq_true h1
+      by_cases hn : n = I32.zero
+      · subst n
+        rw [I32.eq_true]
+        simp only [if_pos]
+        exact congrArg Vint (I32.shrx_zero i)
+      · rw [I32.eq_false _ _ hn, if_neg (by simp)]
+        have hn32 : I32.ltu n I32.iwordsize = true := by
+          show BitVec.ult n I32.iwordsize = true
+          rw [BitVec.ult_eq_decide]
+          have e : I32.iwordsize.toNat = 32 := by decide
+          rw [e]
+          exact decide_eq_true (by omega)
+        have h31 : I32.ltu (I32.repr 31) I32.iwordsize = true := by decide
+        have hsub : I32.ltu (I32.sub (I32.repr 32) n) I32.iwordsize = true := by
+          show BitVec.ult (I32.sub (I32.repr 32) n) I32.iwordsize = true
+          rw [BitVec.ult_eq_decide]
+          have hs : (I32.sub (I32.repr 32) n).toNat = 32 - n.toNat := by
+            change (I32.repr 32 - n).toNat = 32 - n.toNat
+            rw [BitVec.toNat_sub]
+            have e : (I32.repr 32).toNat = 32 := by decide
+            rw [e]
+            omega
+          have ew : I32.iwordsize.toNat = 32 := by decide
+          rw [hs, ew]
+          exact decide_eq_true (by
+            have hn0 : 0 < n.toNat := by
+              have hz : n.toNat ≠ 0 := fun hc => hn (BitVec.eq_of_toNat_eq hc)
+              omega
+            omega)
+        simp only [shr, shru, add, hn32, h31, hsub, if_pos]
+        exact congrArg Vint (I32.shrx_shr_2 i n hr)
+    · contradiction
 
 /-- Values.v `Val.modu_divu`. -/
 theorem modu_divu (x y z : Val) (h : modu x y = some z) :
@@ -1508,11 +1772,58 @@ theorem modu_divu (x y z : Val) (h : modu x y = some z) :
       exact nomatch h
   all_goals exact nomatch h
 
--- TODO(integers): `divs_pow2`, `divu_pow2`, `modu_pow2`, `divls_pow2`,
--- `divlu_pow2`, `modlu_pow2` need `Int.divs_pow2`/`Int.divu_pow2`/
--- `Int.modu_and` (and the `Int64` counterparts), not yet in Integers.lean.
--- TODO(integers): `shrx_carry`, `shrx_shr`, `shrx_shr_2`, `shrxl_carry`,
--- `shrxl_shrl_2` need `Int.shrx`/`Int64.shrx'`.
+/-- Values.v `Val.shrxl_shrl_2`: mixed-width branch-free value-level
+    characterization of truncating signed division by a power of two. -/
+theorem shrxl_shrl_2 (n : Int32) (x z : Val)
+    (h : shrxl x (Vint n) = some z) :
+    z = if I32.eq n I32.zero then x else
+      shrl (addl x (shrlu (shrl x (Vint (I32.repr 63)))
+                    (Vint (I32.sub (I32.repr 64) n)))) (Vint n) := by
+  cases x <;> try { simp [shrxl] at h }
+  case Vlong i =>
+    simp only [shrxl] at h
+    split at h
+    · rename_i hr
+      cases h
+      have hnlt : n.toNat < 63 := by
+        change BitVec.ult n (I32.repr 63) = true at hr
+        rw [BitVec.ult_eq_decide] at hr
+        have e : (I32.repr 63).toNat = 63 := by decide
+        rw [e] at hr
+        exact of_decide_eq_true hr
+      by_cases hn : n = I32.zero
+      · subst n
+        rw [I32.eq_true]
+        simp only [if_pos]
+        exact congrArg Vlong (I64.shrx'_zero i)
+      · rw [I32.eq_false _ _ hn, if_neg (by simp)]
+        have hn64 : I32.ltu n I64.iwordsize' = true := by
+          show BitVec.ult n I64.iwordsize' = true
+          rw [BitVec.ult_eq_decide]
+          have e : I64.iwordsize'.toNat = 64 := by decide
+          rw [e]
+          exact decide_eq_true (by omega)
+        have h63 : I32.ltu (I32.repr 63) I64.iwordsize' = true := by decide
+        have hsub :
+            I32.ltu (I32.sub (I32.repr 64) n) I64.iwordsize' = true := by
+          show BitVec.ult (I32.sub (I32.repr 64) n) I64.iwordsize' = true
+          rw [BitVec.ult_eq_decide]
+          have hs : (I32.sub (I32.repr 64) n).toNat = 64 - n.toNat := by
+            change (I32.repr 64 - n).toNat = 64 - n.toNat
+            rw [BitVec.toNat_sub]
+            have e : (I32.repr 64).toNat = 64 := by decide
+            rw [e]
+            omega
+          have ew : I64.iwordsize'.toNat = 64 := by decide
+          rw [hs, ew]
+          exact decide_eq_true (by
+            have hn0 : 0 < n.toNat := by
+              have hz : n.toNat ≠ 0 := fun hc => hn (BitVec.eq_of_toNat_eq hc)
+              omega
+            omega)
+        simp only [shrl, shrlu, addl, hn64, h63, hsub, if_pos]
+        exact congrArg Vlong (I64.shrx'_shr_2 i n hr)
+    · contradiction
 
 /-- Values.v `Val.divs_one`. -/
 theorem divs_one (s : Int32) : divs (Vint s) (Vint I32.one) = some (Vint s) := by
@@ -1576,10 +1887,82 @@ theorem shl_mul (x y : Val) : mul x (shl Vone y) = shl x y := by
     · rfl
     · exact congrArg Vint (I32.shl_mul n1 n2).symm
 
--- TODO(integers): `shl_rolm`, `shru_rolm`, `shll_rolml`, `shrlu_rolml`,
--- `rolm_lt_zero`, `rolm_ge_zero` need `Int.shl_rolm`/`Int.shru_rolm`/
--- `Int.shru_lt_zero` (and `Int64.shl_rolm`/`Int64.shru_rolm`), not yet in
--- Integers.lean.
+/-- Values.v `Val.shll_rolml`: a valid long left shift is rotate-and-mask. -/
+theorem shll_rolml (x : Val) (n : Int32)
+    (h : I32.ltu n I64.iwordsize' = true) :
+    shll x (Vint n) =
+      rolml x n (I64.shl I64.mone (I64.repr (I32.unsigned n))) := by
+  have hc : I64.ltu (I64.repr (I32.unsigned n)) I64.iwordsize = true := by
+    have hn : n.toNat < 64 := by
+      change BitVec.ult n I64.iwordsize' = true at h
+      rw [BitVec.ult_eq_decide] at h
+      have e : I64.iwordsize'.toNat = 64 := by decide
+      rw [e] at h
+      exact of_decide_eq_true h
+    show BitVec.ult (I64.repr (I32.unsigned n)) I64.iwordsize = true
+    rw [BitVec.ult_eq_decide]
+    have ec : (I64.repr (I32.unsigned n)).toNat = n.toNat := by
+      simp only [I64.repr, I32.unsigned, BitVec.toNat_ofInt]
+      rw [Int.emod_eq_of_lt (by omega)
+        (by norm_cast; exact Nat.lt_of_lt_of_le n.isLt (by omega)), Int.toNat_natCast]
+    have ew : I64.iwordsize.toNat = 64 := by decide
+    rw [ec, ew]
+    exact decide_eq_true hn
+  cases x <;> try rfl
+  case Vlong i =>
+    simp only [shll, h, if_pos, rolml, I64.shl']
+    exact congrArg Vlong (I64.shl_rolm i (I64.repr (I32.unsigned n)) hc)
+
+/-- Values.v `Val.shrlu_rolml`: a valid long logical right shift is
+    rotate-and-mask. -/
+theorem shrlu_rolml (x : Val) (n : Int32)
+    (h : I32.ltu n I64.iwordsize' = true) :
+    shrlu x (Vint n) =
+      rolml x (I32.sub I64.iwordsize' n)
+        (I64.shru I64.mone (I64.repr (I32.unsigned n))) := by
+  have hn : n.toNat < 64 := by
+    change BitVec.ult n I64.iwordsize' = true at h
+    rw [BitVec.ult_eq_decide] at h
+    have e : I64.iwordsize'.toNat = 64 := by decide
+    rw [e] at h
+    exact of_decide_eq_true h
+  have hc : I64.ltu (I64.repr (I32.unsigned n)) I64.iwordsize = true := by
+    show BitVec.ult (I64.repr (I32.unsigned n)) I64.iwordsize = true
+    rw [BitVec.ult_eq_decide]
+    have ec : (I64.repr (I32.unsigned n)).toNat = n.toNat := by
+      simp only [I64.repr, I32.unsigned, BitVec.toNat_ofInt]
+      rw [Int.emod_eq_of_lt (by omega)
+        (by norm_cast; exact Nat.lt_of_lt_of_le n.isLt (by omega)), Int.toNat_natCast]
+    have ew : I64.iwordsize.toNat = 64 := by decide
+    rw [ec, ew]
+    exact decide_eq_true hn
+  have hcount :
+      I64.repr (I32.unsigned (I32.sub I64.iwordsize' n)) =
+        I64.sub I64.iwordsize (I64.repr (I32.unsigned n)) := by
+    apply BitVec.eq_of_toNat_eq
+    have el (y : Int32) : (I64.repr (I32.unsigned y)).toNat = y.toNat := by
+      simp only [I64.repr, I32.unsigned, BitVec.toNat_ofInt]
+      rw [Int.emod_eq_of_lt (by omega)
+        (by norm_cast; exact Nat.lt_of_lt_of_le y.isLt (by omega)), Int.toNat_natCast]
+    rw [el]
+    have hs32 : (I32.sub I64.iwordsize' n).toNat = 64 - n.toNat := by
+      change (I64.iwordsize' - n).toNat = 64 - n.toNat
+      rw [BitVec.toNat_sub]
+      have e : I64.iwordsize'.toNat = 64 := by decide
+      rw [e]
+      omega
+    rw [hs32]
+    change 64 - n.toNat = (I64.iwordsize - I64.repr (I32.unsigned n)).toNat
+    rw [BitVec.toNat_sub]
+    have ew : I64.iwordsize.toNat = 64 := by decide
+    have en : (I64.repr (I32.unsigned n)).toNat = n.toNat := el n
+    rw [ew, en]
+    omega
+  cases x <;> try rfl
+  case Vlong i =>
+    simp only [shrlu, h, if_pos, rolml, I64.shru']
+    rw [hcount]
+    exact congrArg Vlong (I64.shru_rolm i (I64.repr (I32.unsigned n)) hc)
 
 /-- Values.v `Val.or_rolm`. -/
 theorem or_rolm (x : Val) (n m1 m2 : Int32) :
@@ -2141,8 +2524,54 @@ theorem zero_ext_and (n : Nat) (v : Val) :
   cases v <;> try rfl
   case Vint i => exact congrArg Vint (I32.zero_ext_and n i)
 
--- TODO(integers): `zero_ext_andl` needs `Int64.zero_ext_and`;
--- `rolm_lt_zero`, `rolm_ge_zero` need `Int.shru_rolm`/`Int.shru_lt_zero`.
+/-- Values.v `Val.zero_ext_andl` (the `0 ≤ n` hypothesis is implicit in
+    the `Nat` width). -/
+theorem zero_ext_andl (n : Nat) (v : Val) :
+    zero_ext_l n v =
+      andl v (Vlong (I64.repr ((2 ^ n - 1 : Nat) : Int))) := by
+  cases v <;> try rfl
+  case Vlong i => exact congrArg Vlong (I64.zero_ext_and n i)
+
+/-- Values.v `Val.rolm_lt_zero`: extracting the sign bit as a one-bit
+    rotate-and-mask equals signed comparison with zero. -/
+theorem rolm_lt_zero (v : Val) :
+    rolm v I32.one I32.one = cmp .Clt v (Vint I32.zero) := by
+  cases v <;> try rfl
+  case Vint i =>
+    have hs := I32.shru_rolm i (I32.repr 31) (by decide)
+    have hsub : I32.sub I32.iwordsize (I32.repr 31) = I32.one := by decide
+    have hmask : I32.shru I32.mone (I32.repr 31) = I32.one := by decide
+    rw [hsub, hmask] at hs
+    have hrol : I32.rolm i I32.one I32.one =
+        if I32.lt i I32.zero then I32.one else I32.zero := by
+      have hsign := I32.shru_lt_zero i
+      have hw : I32.repr (I32.wordsize - 1) = I32.repr 31 := by decide
+      rw [hw] at hsign
+      exact hs.symm.trans hsign
+    change Vint (I32.rolm i I32.one I32.one) = _
+    rw [hrol]
+    cases ht : I32.lt i I32.zero
+    · simp [cmp, cmp_bool, I32.cmp, of_optbool, ht]
+      unfold Vfalse
+      rfl
+    · simp [cmp, cmp_bool, I32.cmp, of_optbool, ht]
+      unfold Vtrue
+      rfl
+
+/-- Values.v `Val.rolm_ge_zero`: complementing the extracted sign bit
+    equals signed greater-or-equal comparison with zero. -/
+theorem rolm_ge_zero (v : Val) :
+    xor (rolm v I32.one I32.one) (Vint I32.one) = cmp .Cge v (Vint I32.zero) := by
+  rw [rolm_lt_zero]
+  cases v <;> try rfl
+  case Vint i =>
+    cases h : I32.lt i I32.zero
+    · simp [cmp, cmp_bool, I32.cmp, of_optbool, h]
+      change Vint (I32.xor I32.zero I32.one) = Vint I32.one
+      rw [I32.xor_zero_one]
+    · simp [cmp, cmp_bool, I32.cmp, of_optbool, h]
+      change Vint (I32.xor I32.one I32.one) = Vint I32.zero
+      rw [I32.xor_one_one]
 
 /-! ### The "is less defined" relation between values
 
@@ -2701,9 +3130,127 @@ theorem cmpu_bool_inject (f : Meminj) (valid_ptr1 valid_ptr2 : Block → Int →
     cmpu_bool valid_ptr2 c v1' v2' = some b := by
   cases h1 <;> cases h2 <;> first | exact h | exact nomatch h
 
--- TODO(integers): `cmplu_bool_inject` needs `Ptrofs.translate_cmpu` (and
--- the arithmetic on `unsigned`/`repr` behind it), not yet available for
--- `I64`/`POfs`.
+/-- Values.v `Val.cmplu_bool_inject`. -/
+theorem cmplu_bool_inject (f : Meminj) (valid_ptr1 valid_ptr2 : Block → Int → Bool)
+    (c : Comparison) (v1 v2 v1' v2' : Val) (b : Bool)
+    (valid_ptr_inj : ∀ b1 ofs b2 delta, f b1 = some (b2, delta) →
+      valid_ptr1 b1 (POfs.unsigned ofs) = true →
+      valid_ptr2 b2 (POfs.unsigned (POfs.add ofs (POfs.repr delta))) = true)
+    (weak_valid_ptr_inj : ∀ b1 ofs b2 delta, f b1 = some (b2, delta) →
+      weak_valid_ptr valid_ptr1 b1 (POfs.unsigned ofs) = true →
+      weak_valid_ptr valid_ptr2 b2
+        (POfs.unsigned (POfs.add ofs (POfs.repr delta))) = true)
+    (weak_valid_ptr_no_overflow : ∀ b1 ofs b2 delta,
+      f b1 = some (b2, delta) →
+      weak_valid_ptr valid_ptr1 b1 (POfs.unsigned ofs) = true →
+      0 ≤ POfs.unsigned ofs + POfs.unsigned (POfs.repr delta) ∧
+        POfs.unsigned ofs + POfs.unsigned (POfs.repr delta) ≤ POfs.max_unsigned)
+    (valid_different_ptrs_inj : ∀ b1 ofs1 b2 ofs2 b1' delta1 b2' delta2,
+      b1 ≠ b2 →
+      valid_ptr1 b1 (POfs.unsigned ofs1) = true →
+      valid_ptr1 b2 (POfs.unsigned ofs2) = true →
+      f b1 = some (b1', delta1) → f b2 = some (b2', delta2) →
+      b1' ≠ b2' ∨
+        POfs.unsigned (POfs.add ofs1 (POfs.repr delta1)) ≠
+          POfs.unsigned (POfs.add ofs2 (POfs.repr delta2)))
+    (h1 : inject f v1 v1') (h2 : inject f v2 v2')
+    (h : cmplu_bool valid_ptr1 c v1 v2 = some b) :
+    cmplu_bool valid_ptr2 c v1' v2' = some b := by
+  cases h1 <;> cases h2 <;> try simp [cmplu_bool, Archi.ptr64] at h
+  case inject_long.inject_long i₁ i₂ =>
+    simpa [cmplu_bool, Archi.ptr64] using congrArg some h
+  case inject_long.inject_ptr i sb so tb to d hmi heq =>
+    subst to
+    obtain ⟨⟨hz, hw⟩, hc⟩ := h
+    have hw' := weak_valid_ptr_inj sb so tb d hmi hw
+    simp [cmplu_bool, Archi.ptr64, hz, hw', hc]
+  case inject_ptr.inject_long sb so tb to d hmi heq i =>
+    subst to
+    obtain ⟨⟨hz, hw⟩, hc⟩ := h
+    have hw' := weak_valid_ptr_inj sb so tb d hmi hw
+    simp [cmplu_bool, Archi.ptr64, hz, hw', hc]
+  case inject_ptr.inject_ptr sb₁ so₁ tb₁ to₁ d₁ hmi₁ heq₁
+      sb₂ so₂ tb₂ to₂ d₂ hmi₂ heq₂ =>
+    subst to₁
+    subst to₂
+    by_cases hs : sb₁ = sb₂
+    · subst sb₂
+      have hp : (tb₁, d₁) = (tb₂, d₂) :=
+        Option.some.inj (hmi₁.symm.trans hmi₂)
+      obtain ⟨rfl, rfl⟩ : tb₁ = tb₂ ∧ d₁ = d₂ :=
+        ⟨congrArg Prod.fst hp, congrArg Prod.snd hp⟩
+      simp only [cmplu_bool, Archi.ptr64, Bool.not_true, Bool.false_eq_true,
+        ↓reduceIte] at h ⊢
+      by_cases hweak :
+          weak_valid_ptr valid_ptr1 sb₁ (POfs.unsigned so₁) = true ∧
+            weak_valid_ptr valid_ptr1 sb₁ (POfs.unsigned so₂) = true
+      · rw [if_pos hweak] at h
+        have hc := Option.some.inj h
+        obtain ⟨hw₁, hw₂⟩ := hweak
+        have hw₁' := weak_valid_ptr_inj sb₁ so₁ tb₁ d₁ hmi₁ hw₁
+        have hw₂' := weak_valid_ptr_inj sb₁ so₂ tb₁ d₁ hmi₂ hw₂
+        have hn₁ := weak_valid_ptr_no_overflow sb₁ so₁ tb₁ d₁ hmi₁ hw₁
+        have hn₂ := weak_valid_ptr_no_overflow sb₁ so₂ tb₁ d₁ hmi₂ hw₂
+        rw [if_pos (by simp [hw₁', hw₂'])]
+        exact congrArg some ((POfs.translate_cmpu c so₁ so₂
+          (POfs.repr d₁) hn₁ hn₂).trans hc)
+      · rw [if_neg hweak] at h
+        contradiction
+    · rw [if_neg hs] at h
+      by_cases hvalid :
+          valid_ptr1 sb₁ (POfs.unsigned so₁) = true ∧
+            valid_ptr1 sb₂ (POfs.unsigned so₂) = true
+      · rw [if_pos hvalid] at h
+        obtain ⟨hv₁, hv₂⟩ := hvalid
+        have hc := h
+        have hv₁' := valid_ptr_inj sb₁ so₁ tb₁ d₁ hmi₁ hv₁
+        have hv₂' := valid_ptr_inj sb₂ so₂ tb₂ d₂ hmi₂ hv₂
+        rcases valid_different_ptrs_inj sb₁ so₁ sb₂ so₂
+            tb₁ d₁ tb₂ d₂ hs hv₁ hv₂ hmi₁ hmi₂ with
+          hblocks | hoffsets
+        · simp [cmplu_bool, Archi.ptr64, hblocks, hv₁', hv₂', hc]
+        · by_cases ht : tb₁ = tb₂
+          · subst tb₂
+            have hw₁' : weak_valid_ptr valid_ptr2 tb₁
+                (POfs.unsigned (POfs.add so₁ (POfs.repr d₁))) = true := by
+              simp [weak_valid_ptr, hv₁']
+            have hw₂' : weak_valid_ptr valid_ptr2 tb₁
+                (POfs.unsigned (POfs.add so₂ (POfs.repr d₂))) = true := by
+              simp [weak_valid_ptr, hv₂']
+            have hne : POfs.add so₁ (POfs.repr d₁) ≠
+                POfs.add so₂ (POfs.repr d₂) :=
+              fun he => hoffsets (congrArg POfs.unsigned he)
+            have heqfalse : POfs.eq (POfs.add so₁ (POfs.repr d₁))
+                (POfs.add so₂ (POfs.repr d₂)) = false :=
+              I64.eq_false _ _ hne
+            change I64.eq (POfs.add so₁ (POfs.repr d₁))
+              (POfs.add so₂ (POfs.repr d₂)) = false at heqfalse
+            simp only [cmplu_bool, Archi.ptr64, Bool.not_true,
+              Bool.false_eq_true, ↓reduceIte, hw₁', hw₂',
+              Bool.and_self]
+            cases c with
+            | Ceq =>
+                have hb : false = b := Option.some.inj (by
+                  simpa [cmp_different_blocks] using hc)
+                subst b
+                change some (I64.eq (POfs.add so₁ (POfs.repr d₁))
+                  (POfs.add so₂ (POfs.repr d₂))) = some false
+                exact congrArg some heqfalse
+            | Cne =>
+                have hb : true = b := Option.some.inj (by
+                  simpa [cmp_different_blocks] using hc)
+                subst b
+                change some (!(I64.eq (POfs.add so₁ (POfs.repr d₁))
+                  (POfs.add so₂ (POfs.repr d₂)))) = some true
+                rw [heqfalse]
+                rfl
+            | Clt => simp [cmp_different_blocks] at h
+            | Cle => simp [cmp_different_blocks] at h
+            | Cgt => simp [cmp_different_blocks] at h
+            | Cge => simp [cmp_different_blocks] at h
+          · simp [cmplu_bool, Archi.ptr64, ht, hv₁', hv₂', hc]
+      · rw [if_neg hvalid] at h
+        contradiction
 
 /-- Values.v `Val.longofwords_inject`. -/
 theorem longofwords_inject (f : Meminj) (v1 v2 v1' v2' : Val)

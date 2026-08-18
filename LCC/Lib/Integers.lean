@@ -95,6 +95,12 @@ private theorem nat_and_two_pow_sub_one (a k : Nat) :
   rw [Nat.testBit_and, Nat.testBit_two_pow_sub_one, Nat.testBit_mod_two_pow,
     Bool.and_comm]
 
+/-- Wraparound immediately below a natural modulus. -/
+private theorem nat_modulus_sub_one_add {m a : Nat} (ha0 : 0 < a) (ha : a < m) :
+    (m - 1 + a) % m = a - 1 := by
+  have he : m - 1 + a = m + (a - 1) := by omega
+  rw [he, Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
+
 /-- `x % y = x - x / y * y` over `BitVec` (unsigned Euclid identity,
     without Coq's `y ≠ 0` hypothesis). -/
 private theorem bv_umod_eq (w : Nat) (x y : BitVec w) : x % y = x - x / y * y := by
@@ -804,8 +810,20 @@ theorem divs_signed (x y : Int32) : divs x y = repr ((signed x).tdiv (signed y))
 theorem mods_divs (x y : Int32) : mods x y = sub x (mul (divs x y) y) :=
   bv_srem_eq 32 x y
 
--- TODO (later slice): `divs_mone`, `mods_mone`,
--- `divmodu2_divu_modu`, `divmods2_divs_mods`.
+/-- `Int.divs_mone`: signed division by minus one is negation (including
+    the wrapping `min_signed / -1` case). -/
+theorem divs_mone (x : Int32) : divs x mone = neg x := by
+  rw [divs_signed, signed_mone]
+  simp only [Int.tdiv_neg, Int.tdiv_one]
+  exact (BitVec.ofInt_neg (w := 32) (n := signed x)).trans
+    (congrArg neg (repr_signed x))
+
+/-- `Int.mods_mone`: signed remainder modulo minus one is zero. -/
+theorem mods_mone (x : Int32) : mods x mone = zero := by
+  rw [mods_divs, divs_mone, ← neg_mul_distr_l, mul_mone, neg_involutive,
+    sub_idem]
+
+-- TODO (later slice): `divmodu2_divu_modu`, `divmods2_divs_mods`.
 
 /-! ### Properties of bitwise and, or, xor -/
 
@@ -1765,6 +1783,147 @@ theorem shru_rolm (x n : Int32) (h : ltu n iwordsize = true) :
     omega
   · rw [if_neg hc, if_neg hc, Bool.and_false]
 
+/-- `Int.shru_lt_zero`: shifting the sign bit to bit zero produces the
+    signed-negativity flag. -/
+theorem shru_lt_zero (x : Int32) :
+    shru x (repr (wordsize - 1)) = if lt x zero then one else zero := by
+  apply BitVec.eq_of_toNat_eq
+  have hc : (repr (wordsize - 1)).toNat = 31 := by decide
+  show (x >>> repr (wordsize - 1)).toNat =
+    (if BitVec.slt x zero then one else zero).toNat
+  rw [BitVec.ushiftRight_eq', BitVec.toNat_ushiftRight, hc,
+    Nat.shiftRight_eq_div_pow]
+  rw [show BitVec.slt x zero = x.msb by
+    change BitVec.slt x 0#32 = x.msb
+    exact BitVec.slt_zero_eq_msb]
+  cases hx : x.msb
+  · simp only [Bool.false_eq_true, if_false, zero_def, BitVec.toNat_zero]
+    rw [BitVec.msb_eq_decide] at hx
+    simp only [decide_eq_false_iff_not] at hx
+    have hlt := x.isLt
+    simp only [show (2 : Nat) ^ (32 - 1) = 2147483648 by decide,
+      show (2 : Nat) ^ 32 = 4294967296 by decide] at *
+    omega
+  · simp [one_def]
+    rw [BitVec.msb_eq_decide] at hx
+    simp only [decide_eq_true_eq] at hx
+    have hlt := x.isLt
+    simp only [show (2 : Nat) ^ (32 - 1) = 2147483648 by decide,
+      show (2 : Nat) ^ 32 = 4294967296 by decide] at *
+    omega
+
+/-- `Int.shr_lt_zero`: arithmetic shift by `wordsize - 1` saturates to
+    minus one exactly for negative inputs. -/
+theorem shr_lt_zero (x : Int32) :
+    shr x (repr (wordsize - 1)) = if lt x zero then mone else zero := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  have hc : (repr (wordsize - 1)).toNat = 31 := by decide
+  show (BitVec.sshiftRight' x (repr (wordsize - 1))).getLsbD i =
+    (if BitVec.slt x zero then mone else zero).getLsbD i
+  rw [BitVec.sshiftRight_eq', hc, BitVec.getLsbD_sshiftRight]
+  rw [show BitVec.slt x zero = x.msb by
+    change BitVec.slt x 0#32 = x.msb
+    exact BitVec.slt_zero_eq_msb]
+  cases hx : x.msb
+  · simp [hi, zero_def]
+    intro hidx
+    have hi0 : i = 0 := by omega
+    subst i
+    simpa [BitVec.msb_eq_getLsbD_last] using hx
+  · have hm : mone.getLsbD i = true := by
+      rw [mone_allOnes]
+      rw [BitVec.getLsbD_allOnes]
+      exact decide_eq_true hi
+    rw [show (if true = true then mone else zero).getLsbD i = true by simp [hm]]
+    simp [hi]
+    by_cases hi0 : i = 0
+    · right
+      subst i
+      simpa [BitVec.msb_eq_getLsbD_last] using hx
+    · left; omega
+
+/-- Normalization used in `Int.shrx_shr_2`: for an in-range exponent,
+    `iwordsize - y` represents the natural difference `32 - y`. -/
+theorem sub_iwordsize_toNat (y : Int32) (h : ltu y (repr 31) = true) :
+    (sub iwordsize y).toNat = 32 - y.toNat := by
+  have hy : y.toNat < 31 := by
+    have h1 := h
+    change BitVec.ult y (repr 31) = true at h1
+    rw [BitVec.ult_eq_decide] at h1
+    have e : (repr 31).toNat = 31 := by decide
+    rw [e] at h1
+    exact of_decide_eq_true h1
+  change (iwordsize - y).toNat = 32 - y.toNat
+  rw [BitVec.toNat_sub]
+  have hi : iwordsize.toNat = 32 := by decide
+  rw [hi]
+  omega
+
+/-- Low-mask normalization used in `Int.shrx_shr_2`. -/
+theorem sub_shl_one_toNat (y : Int32) (h : ltu y (repr 31) = true) :
+    (sub (shl one y) one).toNat = 2 ^ y.toNat - 1 := by
+  have hy : y.toNat < 31 := by
+    have h1 := h
+    change BitVec.ult y (repr 31) = true at h1
+    rw [BitVec.ult_eq_decide] at h1
+    have e : (repr 31).toNat = 31 := by decide
+    rw [e] at h1
+    exact of_decide_eq_true h1
+  change (1#32 <<< y - 1#32).toNat = 2 ^ y.toNat - 1
+  rw [BitVec.toNat_sub, BitVec.shiftLeft_eq' (x := 1#32) (y := y),
+    BitVec.toNat_shiftLeft]
+  simp only [BitVec.toNat_ofNat, Nat.shiftLeft_eq]
+  have hp : 2 ^ y.toNat < 2 ^ 32 :=
+    (Nat.pow_lt_pow_iff_right (by decide)).mpr (by omega)
+  simp only [Nat.mod_eq_of_lt hp,
+    Nat.mod_eq_of_lt (by decide : 1 < 2 ^ 32), Nat.one_mul]
+  exact nat_modulus_sub_one_add (Nat.two_pow_pos _) hp
+
+/-- Mask identity used in `Int.shrx_shr_2`: shifting all ones right by
+    `32 - y` produces the low-`y`-bits mask. -/
+theorem shru_mone_sub_iwordsize (y : Int32) (h : ltu y (repr 31) = true) :
+    shru mone (sub iwordsize y) = sub (shl one y) one := by
+  have hy : y.toNat < 31 := by
+    have h1 := h
+    change BitVec.ult y (repr 31) = true at h1
+    rw [BitVec.ult_eq_decide] at h1
+    have e : (repr 31).toNat = 31 := by decide
+    rw [e] at h1
+    exact of_decide_eq_true h1
+  apply same_bits_eq
+  intro i hi
+  have hi32 : i < 32 := hi
+  rw [bits_shru _ _ _ hi, sub_iwordsize_toNat y h]
+  show (if i + (32 - y.toNat) < 32 then testbit mone (i + (32 - y.toNat)) else false) =
+    (sub (shl one y) one).getLsbD i
+  rw [← BitVec.testBit_toNat, sub_shl_one_toNat y h,
+    Nat.testBit_two_pow_sub_one]
+  by_cases hiY : i < y.toNat
+  · rw [if_pos (by omega), bits_mone _ (show i + (32 - y.toNat) < wordsize by
+        show i + (32 - y.toNat) < 32; omega), decide_eq_true hiY]
+  · rw [if_neg (by omega), decide_eq_false hiY]
+
+/-- `Int.shrx_shr_2`: branch-free characterization of truncating signed
+    division by a power of two. -/
+theorem shrx_shr_2 (x y : Int32) (h : ltu y (repr 31) = true) :
+    shrx x y =
+      shr (add x (shru (shr x (repr 31)) (sub iwordsize y))) y := by
+  rw [shrx_shr x y h]
+  congr 1
+  have hs := shr_lt_zero x
+  have hw : repr (wordsize - 1) = repr 31 := by decide
+  rw [hw] at hs
+  rw [hs]
+  cases hneg : lt x zero
+  · simp only [Bool.false_eq_true, if_false]
+    have hz : shru zero (sub iwordsize y) = zero := by
+      show (0#32 >>> (sub iwordsize y)) = 0#32
+      exact BitVec.zero_ushiftRight
+    rw [hz, add_zero]
+  · simp only [if_true]
+    rw [shru_mone_sub_iwordsize y h]
+
 -- TODO: `ror_rol_neg` — needs `(zwordsize | modulus)` reasoning, not
 -- needed yet.
 
@@ -2246,6 +2405,22 @@ def eq (x y : Int64) : Bool := x == y
 def lt (x y : Int64) : Bool := BitVec.slt x y
 /-- `Int64.ltu`: unsigned less-than. -/
 def ltu (x y : Int64) : Bool := BitVec.ult x y
+/-- `Int64.cmp`: signed comparison selected by a CompCert comparison code. -/
+def cmp : Comparison → Int64 → Int64 → Bool
+  | .Ceq, x, y => eq x y
+  | .Cne, x, y => !(eq x y)
+  | .Clt, x, y => lt x y
+  | .Cle, x, y => !(lt y x)
+  | .Cgt, x, y => lt y x
+  | .Cge, x, y => !(lt x y)
+/-- `Int64.cmpu`: unsigned comparison selected by a CompCert comparison code. -/
+def cmpu : Comparison → Int64 → Int64 → Bool
+  | .Ceq, x, y => eq x y
+  | .Cne, x, y => !(eq x y)
+  | .Clt, x, y => ltu x y
+  | .Cle, x, y => !(ltu y x)
+  | .Cgt, x, y => ltu y x
+  | .Cge, x, y => !(ltu x y)
 
 /-- `Int64.neg`. -/
 def neg (x : Int64) : Int64 := -x
@@ -2255,6 +2430,14 @@ def add (x y : Int64) : Int64 := x + y
 def sub (x y : Int64) : Int64 := x - y
 /-- `Int64.mul`. -/
 def mul (x y : Int64) : Int64 := x * y
+/-- `Int64.mul'`: full 64-bit unsigned product of two 32-bit integers. -/
+def mul' (x y : Int32) : Int64 := repr (I32.unsigned x * I32.unsigned y)
+/-- `Int64.mulhu`: high half of the 128-bit unsigned product. -/
+def mulhu (x y : Int64) : Int64 :=
+  repr ((unsigned x * unsigned y).fdiv modulus)
+/-- `Int64.mulhs`: high half of the 128-bit signed product. -/
+def mulhs (x y : Int64) : Int64 :=
+  repr ((signed x * signed y).fdiv modulus)
 /-- `Int64.divs` (signed division, rounds toward zero). -/
 def divs (x y : Int64) : Int64 := BitVec.sdiv x y
 /-- `Int64.mods` (signed remainder, sign of the dividend). -/
@@ -2279,6 +2462,182 @@ def shl (x y : Int64) : Int64 := x <<< y
 def shru (x y : Int64) : Int64 := x >>> y
 /-- `Int64.shr`. -/
 def shr (x y : Int64) : Int64 := BitVec.sshiftRight' x y
+/-- `Int64.shrx`: signed division by `2^(unsigned y)`, rounding toward
+    zero. -/
+def shrx (x y : Int64) : Int64 := divs x (shl one y)
+/-- `Int64.iwordsize'`: the 64-bit wordsize represented as a 32-bit integer. -/
+def iwordsize' : Int32 := I32.repr 64
+/-- `Int64.shl'`: left shift by a 32-bit shift count. -/
+def shl' (x : Int64) (y : Int32) : Int64 := shl x (repr (I32.unsigned y))
+/-- `Int64.shr'`: arithmetic right shift by a 32-bit shift count. -/
+def shr' (x : Int64) (y : Int32) : Int64 := shr x (repr (I32.unsigned y))
+/-- `Int64.shru'`: logical right shift by a 32-bit shift count. -/
+def shru' (x : Int64) (y : Int32) : Int64 := shru x (repr (I32.unsigned y))
+/-- `Int64.shrx'`: signed division by a power of two whose exponent is a
+    32-bit integer. -/
+def shrx' (x : Int64) (y : Int32) : Int64 := divs x (shl' one y)
+/-- `Int64.rol`: rotate left by the unsigned shift count modulo 64. -/
+def rol (x y : Int64) : Int64 := x.rotateLeft y.toNat
+/-- `Int64.ror`: rotate right by the unsigned shift count modulo 64. -/
+def ror (x y : Int64) : Int64 := x.rotateRight y.toNat
+/-- `Int64.rol'`: rotate left by a 32-bit shift count. -/
+def rol' (x : Int64) (y : Int32) : Int64 := rol x (repr (I32.unsigned y))
+/-- `Int64.ror'`: rotate right by a 32-bit shift count. -/
+def ror' (x : Int64) (y : Int32) : Int64 := ror x (repr (I32.unsigned y))
+/-- `Int64.rolm`: rotate left, then apply a mask. -/
+def rolm (x a m : Int64) : Int64 := and (rol x a) m
+
+/-! ### 64-bit bit-level rotate prerequisites -/
+
+/-- `Int64.testbit`: bit `i` of the unsigned interpretation. -/
+def testbit (x : Int64) (i : Nat) : Bool := x.getLsbD i
+
+/-- `Int64.same_bits_eq`: bit-level extensionality. -/
+theorem same_bits_eq (x y : Int64)
+    (h : ∀ i : Nat, i < wordsize → testbit x i = testbit y i) : x = y :=
+  BitVec.eq_of_getLsbD_eq fun i hi => h i hi
+
+/-- `Int64.bits_mone`: every in-range bit of minus one is set. -/
+theorem bits_mone (i : Nat) (h : i < wordsize) : testbit mone i = true := by
+  have h' : i < 64 := h
+  show mone.getLsbD i = true
+  rw [mone_allOnes, BitVec.getLsbD_allOnes]
+  exact decide_eq_true h'
+
+/-- `Int64.bits_and`. -/
+theorem bits_and (x y : Int64) (i : Nat) :
+    testbit (and x y) i = (testbit x i && testbit y i) :=
+  BitVec.getLsbD_and
+
+/-- `Int64.bits_shru`. -/
+theorem bits_shru (x y : Int64) (i : Nat) (_h : i < wordsize) :
+    testbit (shru x y) i =
+      if i + y.toNat < wordsize then testbit x (i + y.toNat) else false := by
+  show (x >>> y).getLsbD i =
+    if i + y.toNat < 64 then x.getLsbD (i + y.toNat) else false
+  rw [BitVec.ushiftRight_eq', BitVec.getLsbD_ushiftRight]
+  by_cases hc : i + y.toNat < 64
+  · rw [if_pos hc, Nat.add_comm]
+  · rw [if_neg hc]
+    exact BitVec.getLsbD_of_ge x _ (by omega)
+
+/-- `Int64.bits_rol`: bit characterization of a left rotation. -/
+theorem bits_rol (x y : Int64) (i : Nat) (h : i < wordsize) :
+    testbit (rol x y) i =
+      testbit x ((i + wordsize - y.toNat % wordsize) % wordsize) := by
+  have h' : i < 64 := h
+  show (x.rotateLeft y.toNat).getLsbD i =
+    x.getLsbD ((i + 64 - y.toNat % 64) % 64)
+  rw [BitVec.getLsbD_rotateLeft]
+  by_cases hc : i < y.toNat % 64
+  · simp only [hc, decide_true, cond_true]
+    congr 1
+    omega
+  · simp only [hc, decide_false, cond_false, h', decide_true, Bool.true_and]
+    congr 1
+    omega
+
+/-- `Int64.shl_rolm`: a left shift as a rotate-and-mask. -/
+theorem shl_rolm (x n : Int64) (h : ltu n iwordsize = true) :
+    shl x n = rolm x n (shl mone n) := by
+  have hn : n.toNat < 64 := by
+    change BitVec.ult n iwordsize = true at h
+    rw [BitVec.ult_eq_decide] at h
+    have e : iwordsize.toNat = 64 := by decide
+    rw [e] at h
+    exact of_decide_eq_true h
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  have hi' : i < 64 := hi
+  unfold shl rolm rol and
+  rw [BitVec.getLsbD_and, BitVec.getLsbD_shiftLeft',
+    BitVec.getLsbD_rotateLeft, BitVec.getLsbD_shiftLeft']
+  rw [Nat.mod_eq_of_lt hn]
+  by_cases hc : i < n.toNat
+  · simp [hc, hi']
+  · have hm : mone.getLsbD (i - n.toNat) = true := by
+      rw [mone_allOnes, BitVec.getLsbD_allOnes]
+      exact decide_eq_true (by omega)
+    simp [hc, hi', hm]
+
+/-- `Int64.shru_rolm`: a logical right shift as a rotate-and-mask. -/
+theorem shru_rolm (x n : Int64) (h : ltu n iwordsize = true) :
+    shru x n = rolm x (sub iwordsize n) (shru mone n) := by
+  have hn : n.toNat < 64 := by
+    change BitVec.ult n iwordsize = true at h
+    rw [BitVec.ult_eq_decide] at h
+    have e : iwordsize.toNat = 64 := by decide
+    rw [e] at h
+    exact of_decide_eq_true h
+  have hsub : (sub iwordsize n).toNat = 64 - n.toNat := by
+    have h1 : (sub iwordsize n).toNat =
+        (2 ^ 64 - n.toNat + iwordsize.toNat) % 2 ^ 64 :=
+      BitVec.toNat_sub iwordsize n
+    have e : iwordsize.toNat = 64 := by decide
+    rw [h1, e]
+    omega
+  apply same_bits_eq
+  intro i hi
+  rw [bits_shru _ _ _ hi]
+  unfold rolm
+  rw [bits_and, bits_rol _ _ _ hi, bits_shru _ _ _ hi, hsub]
+  simp only [wordsize]
+  by_cases hc : i + n.toNat < 64
+  · rw [if_pos hc, if_pos hc,
+      bits_mone _ (show i + n.toNat < wordsize from hc), Bool.and_true]
+    congr 1
+    omega
+  · rw [if_neg hc, if_neg hc, Bool.and_false]
+
+/-- `Int64.zero_ext`: truncate to `n` bits and zero-extend to 64 bits. -/
+def zero_ext (n : Nat) (x : Int64) : Int64 := (x.setWidth n).setWidth 64
+/-- `Int64.sign_ext`: truncate to `n` bits and sign-extend to 64 bits. -/
+def sign_ext (n : Nat) (x : Int64) : Int64 := (x.setWidth n).signExtend 64
+
+/-! ### Condition flags — functor-instantiated CompCert definitions -/
+
+/-- `Int64.negative`: one exactly when the signed value is negative. -/
+def negative (x : Int64) : Int64 := if lt x zero then one else zero
+/-- `Int64.add_carry`: carry-out from `x + y + cin`. -/
+def add_carry (x y cin : Int64) : Int64 :=
+  if unsigned x + unsigned y + unsigned cin < modulus then zero else one
+/-- `Int64.add_overflow`: signed-overflow flag for `x + y + cin`. -/
+def add_overflow (x y cin : Int64) : Int64 :=
+  if min_signed ≤ signed x + signed y + signed cin ∧
+     signed x + signed y + signed cin ≤ max_signed then zero else one
+/-- `Int64.sub_borrow`: borrow-out from `x - y - bin`. -/
+def sub_borrow (x y bin : Int64) : Int64 :=
+  if unsigned x - unsigned y - unsigned bin < 0 then one else zero
+/-- `Int64.sub_overflow`: signed-overflow flag for `x - y - bin`. -/
+def sub_overflow (x y bin : Int64) : Int64 :=
+  if min_signed ≤ signed x - signed y - signed bin ∧
+     signed x - signed y - signed bin ≤ max_signed then zero else one
+/-- `Int64.shr_carry`: one when a negative arithmetic right shift discards
+    at least one set bit. -/
+def shr_carry (x y : Int64) : Int64 :=
+  if lt x zero && !(eq (and x (sub (shl one y) one)) zero) then one else zero
+/-- `Int64.shr_carry'`: mixed-width variant of `shr_carry`. -/
+def shr_carry' (x : Int64) (y : Int32) : Int64 :=
+  if lt x zero && !(eq (and x (sub (shl' one y) one)) zero) then one else zero
+
+/-- `Int64.zero_ext_and`: zero-extension is masking with `2^n - 1`. -/
+theorem zero_ext_and (n : Nat) (x : Int64) :
+    zero_ext n x = and x (repr ((2 ^ n - 1 : Nat) : Int)) := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  have hi' : i < 64 := hi
+  show ((x.setWidth n).setWidth 64).getLsbD i =
+    (x &&& BitVec.ofInt 64 ((2 ^ n - 1 : Nat) : Int)).getLsbD i
+  rw [BitVec.getLsbD_and]
+  simp only [BitVec.getLsbD_setWidth]
+  have hm : (BitVec.ofInt 64 ((2 ^ n - 1 : Nat) : Int)).getLsbD i =
+      decide (i < n) := by
+    rw [BitVec.ofInt_natCast, BitVec.getLsbD_ofNat]
+    simp [Nat.testBit_two_pow_sub_one, hi']
+  rw [hm]
+  by_cases hc : i < n
+  · simp [hc, hi']
+  · simp [hc, hi']
 
 /-! ### Coercion properties -/
 
@@ -2351,6 +2710,71 @@ theorem signed_mone : signed mone = -1 := by decide
 /-- `Int64.one_not_zero`. -/
 theorem one_not_zero : one ≠ zero := by decide
 
+/-! ### Comparison laws (functor-instantiated in CompCert) -/
+
+/-- `Int64.eq_true`. -/
+theorem eq_true (x : Int64) : eq x x = true := by simp [eq]
+/-- `Int64.eq_false`. -/
+theorem eq_false (x y : Int64) (h : x ≠ y) : eq x y = false := by
+  show (x == y) = false
+  cases hb : (x == y) with
+  | false => rfl
+  | true => exact absurd (eq_of_beq hb) h
+/-- `Int64.eq_sym`. -/
+theorem eq_sym (x y : Int64) : eq x y = eq y x := by
+  by_cases h : x = y
+  · subst h; rfl
+  · rw [eq_false x y h, eq_false y x (fun hc => h hc.symm)]
+/-- `Int64.same_if_eq`. -/
+theorem same_if_eq (x y : Int64) (h : eq x y = true) : x = y := eq_of_beq h
+/-- `Int64.negate_cmp`. -/
+theorem negate_cmp (c : Comparison) (x y : Int64) :
+    cmp (negateComparison c) x y = !(cmp c x y) := by
+  cases c <;> simp [cmp, negateComparison]
+/-- `Int64.negate_cmpu`. -/
+theorem negate_cmpu (c : Comparison) (x y : Int64) :
+    cmpu (negateComparison c) x y = !(cmpu c x y) := by
+  cases c <;> simp [cmpu, negateComparison]
+/-- `Int64.swap_cmp`. -/
+theorem swap_cmp (c : Comparison) (x y : Int64) :
+    cmp (swapComparison c) x y = cmp c y x := by
+  cases c <;> simp [cmp, swapComparison, eq_sym x y]
+/-- `Int64.swap_cmpu`. -/
+theorem swap_cmpu (c : Comparison) (x y : Int64) :
+    cmpu (swapComparison c) x y = cmpu c y x := by
+  cases c <;> simp [cmpu, swapComparison, eq_sym x y]
+
+/-- `Int64.translate_eq`: equality is invariant under translation. -/
+theorem translate_eq (x y d : Int64) : eq (add x d) (add y d) = eq x y := by
+  by_cases h : x = y
+  · subst h
+    rw [eq_true, eq_true]
+  · rw [eq_false _ _ h, eq_false _ _
+      (fun hc : add x d = add y d => h ((BitVec.add_left_inj d).mp hc))]
+
+/-- `Int64.translate_ltu`: unsigned comparison is invariant under a
+    translation that overflows neither side. -/
+theorem translate_ltu (x y d : Int64)
+    (hx : 0 ≤ unsigned x + unsigned d ∧ unsigned x + unsigned d ≤ max_unsigned)
+    (hy : 0 ≤ unsigned y + unsigned d ∧ unsigned y + unsigned d ≤ max_unsigned) :
+    ltu (add x d) (add y d) = ltu x y := by
+  have h₁ : (add x d).toNat = (x.toNat + d.toNat) % 2 ^ 64 :=
+    BitVec.toNat_add x d
+  have h₂ : (add y d).toNat = (y.toNat + d.toNat) % 2 ^ 64 :=
+    BitVec.toNat_add y d
+  simp only [unsigned, max_unsigned] at hx hy
+  simp only [ltu, BitVec.ult_eq_decide]
+  exact decide_eq_decide.mpr (by omega)
+
+/-- `Int64.translate_cmpu`. -/
+theorem translate_cmpu (c : Comparison) (x y d : Int64)
+    (hx : 0 ≤ unsigned x + unsigned d ∧ unsigned x + unsigned d ≤ max_unsigned)
+    (hy : 0 ≤ unsigned y + unsigned d ∧ unsigned y + unsigned d ≤ max_unsigned) :
+    cmpu c (add x d) (add y d) = cmpu c x y := by
+  cases c <;>
+    simp only [cmpu, translate_eq, translate_ltu x y d hx hy,
+      translate_ltu y x d hy hx]
+
 /-! ### Main algebraic laws (functor-instantiated in CompCert) -/
 
 /-- `Int64.add_commut`. -/
@@ -2386,6 +2810,20 @@ theorem sub_add_opp (x y : Int64) : sub x y = add x (neg y) :=
   BitVec.sub_eq_add_neg x y
 /-- `Int64.sub_idem`. -/
 theorem sub_idem (x : Int64) : sub x x = zero := BitVec.sub_self x
+/-- `Int64.sub_add_l`: `sub (add x y) z = add (sub x z) y`. -/
+theorem sub_add_l (x y z : Int64) : sub (add x y) z = add (sub x z) y := by
+  show x + y - z = x - z + y
+  rw [BitVec.sub_eq_add_neg, BitVec.sub_eq_add_neg, BitVec.add_assoc,
+    BitVec.add_comm y (-z), ← BitVec.add_assoc]
+/-- `Int64.sub_add_r`: `sub x (add y z) = add (sub x z) (neg y)`. -/
+theorem sub_add_r (x y z : Int64) : sub x (add y z) = add (sub x z) (neg y) := by
+  show x - (y + z) = x - z + -y
+  rw [BitVec.sub_eq_add_neg, BitVec.neg_add, BitVec.sub_eq_add_neg,
+    BitVec.sub_eq_add_neg, BitVec.add_comm (-y) (-z), ← BitVec.add_assoc]
+/-- `Int64.sub_shifted`: `sub (add x z) (add y z) = sub x y`. -/
+theorem sub_shifted (x y z : Int64) : sub (add x z) (add y z) = sub x y := by
+  show x + z - (y + z) = x - y
+  rw [BitVec.sub_eq_iff_eq_add, ← BitVec.add_assoc, BitVec.sub_add_cancel]
 
 /-- `Int64.mul_commut`. -/
 theorem mul_commut (x y : Int64) : mul x y = mul y x := BitVec.mul_comm x y
@@ -2414,6 +2852,25 @@ theorem divu_one (x : Int64) : divu x one = x := BitVec.udiv_one
 theorem modu_one (x : Int64) : modu x one = zero := BitVec.umod_one
 /-- `Int64.divs_one`. -/
 theorem divs_one (x : Int64) : divs x one = x := BitVec.sdiv_one
+/-- `Int64.divs_signed`: normalization to truncating division of the signed
+    integer views, including division by zero and the wrapping overflow case. -/
+theorem divs_signed (x y : Int64) :
+    divs x y = repr ((signed x).tdiv (signed y)) :=
+  bv_sdiv_ofInt_tdiv x y
+/-- `Int64.mods_divs`: signed remainder is the dividend minus quotient times
+    divisor. -/
+theorem mods_divs (x y : Int64) : mods x y = sub x (mul (divs x y) y) :=
+  bv_srem_eq 64 x y
+/-- `Int64.divs_mone`: the functor-instantiated signed division law. -/
+theorem divs_mone (x : Int64) : divs x mone = neg x := by
+  have hm : (mone : Int64).msb = true := by decide
+  have hnm : -(mone : Int64) = one := by decide
+  cases hx : x.msb <;> simp [divs, BitVec.sdiv_eq, hm, hx, hnm, one_def, neg]
+/-- `Int64.mods_mone`: the functor-instantiated signed remainder law. -/
+theorem mods_mone (x : Int64) : mods x mone = zero := by
+  have hm : (mone : Int64).msb = true := by decide
+  have hnm : -(mone : Int64) = one := by decide
+  cases hx : x.msb <;> simp [mods, BitVec.srem_eq, hm, hx, hnm, one_def, zero_def]
 
 /-- Normalization: `not` is `BitVec` complement (cf. I32 `not_def`). -/
 theorem not_def (x : Int64) : not x = ~~~x := by
@@ -2422,6 +2879,650 @@ theorem not_def (x : Int64) : not x = ~~~x := by
 /-- `Int64.not_involutive`. -/
 theorem not_involutive (x : Int64) : not (not x) = x := by
   rw [not_def, not_def, BitVec.not_not]
+
+/-! ### Powers of two — functor-instantiated `Int64.is_power2` laws -/
+
+/-- `Int64.shl_mul_two_p`: left shift is multiplication by the
+    corresponding represented power of two. -/
+theorem shl_mul_two_p (x y : Int64) :
+    shl x y = mul x (repr ((2 ^ y.toNat : Nat) : Int)) := by
+  show x <<< y = x * BitVec.ofInt 64 ((2 ^ y.toNat : Nat) : Int)
+  rw [BitVec.ofInt_natCast, BitVec.shiftLeft_eq' (x := x) (y := y),
+    BitVec.shiftLeft_eq_mul_twoPow]
+  congr 1
+  apply BitVec.eq_of_toNat_eq
+  rw [BitVec.toNat_twoPow, BitVec.toNat_ofNat]
+
+/-- `Int64.shr_div_two_p`: arithmetic right shift is signed floor division
+    by the corresponding power of two. -/
+theorem shr_div_two_p (x y : Int64) :
+    shr x y = repr (signed x / ((2 ^ y.toNat : Nat) : Int)) := by
+  have h : (BitVec.sshiftRight' x y).toInt = x.toInt >>> y.toNat :=
+    BitVec.toInt_sshiftRight'
+  rw [Int.shiftRight_eq_div_pow] at h
+  show BitVec.sshiftRight' x y =
+    BitVec.ofInt 64 (x.toInt / ((2 ^ y.toNat : Nat) : Int))
+  rw [← h, BitVec.ofInt_toInt]
+
+/-- `Int64.shrx_carry`: truncating signed division by a power of two is an
+    arithmetic shift plus its discarded-bit carry flag. -/
+theorem shrx_carry (x y : Int64) (h : ltu y (repr 63) = true) :
+    shrx x y = add (shr x y) (shr_carry x y) := by
+  have hy : y.toNat < 63 := by
+    have h1 := h
+    change BitVec.ult y (repr 63) = true at h1
+    rw [BitVec.ult_eq_decide] at h1
+    have e : (repr 63).toNat = 63 := by decide
+    rw [e] at h1
+    exact of_decide_eq_true h1
+  have hp1 : 0 < (2 : Nat) ^ y.toNat := Nat.two_pow_pos _
+  have hp2 : (2 : Nat) ^ y.toNat ≤ 2 ^ 62 :=
+    Nat.pow_le_pow_right (by decide) (by omega)
+  have hpos : (0 : Int) < ((2 ^ y.toNat : Nat) : Int) := by omega
+  have hone : shl one y = repr ((2 ^ y.toNat : Nat) : Int) := by
+    rw [shl_mul_two_p, mul_commut, mul_one]
+  have hsp : (shl one y).toInt = ((2 ^ y.toNat : Nat) : Int) := by
+    rw [hone]
+    exact signed_repr _ (by simp only [min_signed]; omega)
+      (by simp only [max_signed]; omega)
+  have hL : shrx x y = repr ((signed x).tdiv ((2 ^ y.toNat : Nat) : Int)) := by
+    show divs x (shl one y) = _
+    rw [divs_signed]
+    show repr ((signed x).tdiv ((shl one y).toInt)) = _
+    rw [hsp]
+  have hmask : (and x (sub (shl one y) one)).toNat = x.toNat % 2 ^ y.toNat := by
+    show (x &&& (shl one y - one)).toNat = _
+    have hsub : (shl one y - one).toNat = 2 ^ y.toNat - 1 := by
+      have h1 : (shl one y - one).toNat
+          = (2 ^ 64 - (1#64).toNat + (shl one y).toNat) % 2 ^ 64 :=
+        BitVec.toNat_sub (shl one y) one
+      have h2 : (shl one y).toNat = 2 ^ y.toNat := by
+        rw [hone]
+        show (BitVec.ofInt 64 ((2 ^ y.toNat : Nat) : Int)).toNat = 2 ^ y.toNat
+        rw [BitVec.ofInt_natCast, BitVec.toNat_ofNat]
+        exact Nat.mod_eq_of_lt (by omega)
+      have e : (1#64).toNat = 1 := rfl
+      rw [h1, h2, e]
+      omega
+    rw [BitVec.toNat_and, hsub, nat_and_two_pow_sub_one]
+  have hdvd : ((2 ^ y.toNat : Nat) : Int) ∣ signed x ↔
+      x.toNat % 2 ^ y.toNat = 0 := bv_toInt_dvd_iff x (by omega)
+  have hcarry : shr_carry x y =
+      repr (if 0 ≤ signed x ∨ ((2 ^ y.toNat : Nat) : Int) ∣ signed x
+            then 0 else 1) := by
+    unfold shr_carry
+    by_cases hneg : lt x zero = true
+    · have hxi : signed x < 0 := by
+        have h1 := hneg
+        rw [show lt x zero = decide (x.toInt < (zero : Int64).toInt)
+              from BitVec.slt_eq_decide,
+          show (zero : Int64).toInt = 0 from by decide] at h1
+        exact of_decide_eq_true h1
+      by_cases hm : x.toNat % 2 ^ y.toNat = 0
+      · have hz : and x (sub (shl one y) one) = zero := by
+          apply BitVec.eq_of_toNat_eq
+          rw [hmask, hm]
+          rfl
+        rw [hneg, hz, eq_true]
+        simp only [Bool.not_true, Bool.and_false]
+        rw [if_neg Bool.false_ne_true, if_pos (Or.inr (hdvd.mpr hm))]
+        rfl
+      · have hz : and x (sub (shl one y) one) ≠ zero := by
+          intro hc
+          apply hm
+          have h1 := congrArg BitVec.toNat hc
+          rw [hmask] at h1
+          exact h1
+        rw [hneg, eq_false _ _ hz]
+        simp only [Bool.not_false, Bool.and_self]
+        rw [if_pos trivial,
+          if_neg (by
+            rintro (h1 | h1)
+            · have h2 : x.toInt < 0 := hxi
+              have h3 : 0 ≤ x.toInt := h1
+              omega
+            · exact hm (hdvd.mp h1))]
+        rfl
+    · have hxi : 0 ≤ signed x := by
+        have h1 := hneg
+        rw [show lt x zero = decide (x.toInt < (zero : Int64).toInt)
+              from BitVec.slt_eq_decide,
+          show (zero : Int64).toInt = 0 from by decide] at h1
+        simp only [decide_eq_true_eq] at h1
+        show (0 : Int) ≤ x.toInt
+        omega
+      rw [Bool.not_eq_true] at hneg
+      rw [hneg]
+      simp only [Bool.false_and]
+      rw [if_neg Bool.false_ne_true, if_pos (Or.inl hxi)]
+      rfl
+  rw [hL, Int.tdiv_eq_ediv, Int.sign_eq_one_of_pos hpos, shr_div_two_p, hcarry]
+  exact BitVec.ofInt_add _ _
+
+/-- `Int64.shrx'_carry`: mixed-width form of `shrx_carry`. -/
+theorem shrx'_carry (x : Int64) (y : Int32)
+    (h : I32.ltu y (I32.repr 63) = true) :
+    shrx' x y = add (shr' x y) (shr_carry' x y) := by
+  change shrx x (repr (I32.unsigned y)) =
+    add (shr x (repr (I32.unsigned y))) (shr_carry x (repr (I32.unsigned y)))
+  apply shrx_carry
+  show BitVec.ult (repr (I32.unsigned y)) (repr 63) = true
+  rw [BitVec.ult_eq_decide]
+  have hy : y.toNat < 63 := by
+    have h1 := h
+    change BitVec.ult y (I32.repr 63) = true at h1
+    rw [BitVec.ult_eq_decide] at h1
+    have e : (I32.repr 63).toNat = 63 := by decide
+    rw [e] at h1
+    exact of_decide_eq_true h1
+  have hc : (repr (I32.unsigned y)).toNat = y.toNat := by
+    simp only [repr, I32.unsigned, BitVec.toNat_ofInt]
+    rw [Int.emod_eq_of_lt (by omega)
+      (by norm_cast; exact Nat.lt_of_lt_of_le y.isLt (by omega)), Int.toNat_natCast]
+  have e : (repr 63).toNat = 63 := by decide
+  rw [hc, e]
+  exact decide_eq_true hy
+
+/-- `Int64.shr_lt_zero`: arithmetic shift by `wordsize - 1` saturates to
+    minus one exactly for negative inputs. -/
+theorem shr_lt_zero (x : Int64) :
+    shr x (repr (wordsize - 1)) = if lt x zero then mone else zero := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  have hc : (repr (wordsize - 1)).toNat = 63 := by decide
+  show (BitVec.sshiftRight' x (repr (wordsize - 1))).getLsbD i =
+    (if BitVec.slt x zero then mone else zero).getLsbD i
+  rw [BitVec.sshiftRight_eq', hc, BitVec.getLsbD_sshiftRight]
+  rw [show BitVec.slt x zero = x.msb by
+    change BitVec.slt x 0#64 = x.msb
+    exact BitVec.slt_zero_eq_msb]
+  cases hx : x.msb
+  · simp [hi, zero_def]
+    intro hidx
+    have hi0 : i = 0 := by omega
+    subst i
+    simpa [BitVec.msb_eq_getLsbD_last] using hx
+  · have hm : mone.getLsbD i = true := by
+      rw [mone_allOnes, BitVec.getLsbD_allOnes]
+      exact decide_eq_true hi
+    rw [show (if true = true then mone else zero).getLsbD i = true by simp [hm]]
+    simp [hi]
+    by_cases hi0 : i = 0
+    · right
+      subst i
+      simpa [BitVec.msb_eq_getLsbD_last] using hx
+    · left; omega
+
+/-- `Int64.shrx_shr`: truncating signed division as arithmetic shift of a
+    corrected negative dividend. -/
+theorem shrx_shr (x y : Int64) (h : ltu y (repr 63) = true) :
+    shrx x y = shr (if lt x zero then add x (sub (shl one y) one) else x) y := by
+  have hy : y.toNat < 63 := by
+    have h1 := h
+    change BitVec.ult y (repr 63) = true at h1
+    rw [BitVec.ult_eq_decide] at h1
+    have e : (repr 63).toNat = 63 := by decide
+    rw [e] at h1
+    exact of_decide_eq_true h1
+  have hp1 : 0 < (2 : Nat) ^ y.toNat := Nat.two_pow_pos _
+  have hp2 : (2 : Nat) ^ y.toNat ≤ 2 ^ 62 :=
+    Nat.pow_le_pow_right (by decide) (by omega)
+  have hone : shl one y = repr ((2 ^ y.toNat : Nat) : Int) := by
+    rw [shl_mul_two_p, mul_commut, mul_one]
+  have hsp : (shl one y).toInt = ((2 ^ y.toNat : Nat) : Int) := by
+    rw [hone]
+    exact signed_repr _ (by simp only [min_signed]; omega)
+      (by simp only [max_signed]; omega)
+  have hL : shrx x y = repr ((signed x).tdiv ((2 ^ y.toNat : Nat) : Int)) := by
+    show divs x (shl one y) = _
+    rw [divs_signed]
+    show repr ((signed x).tdiv ((shl one y).toInt)) = _
+    rw [hsp]
+  have hsx : -9223372036854775808 ≤ x.toInt ∧
+      x.toInt ≤ 9223372036854775807 := signed_range x
+  by_cases hx : lt x zero = true
+  · have hxi : x.toInt < 0 := by
+      have h1 := hx
+      rw [show lt x zero = decide (x.toInt < (zero : Int64).toInt)
+            from BitVec.slt_eq_decide,
+        show (zero : Int64).toInt = 0 from by decide] at h1
+      exact of_decide_eq_true h1
+    rw [if_pos hx]
+    have hsm : (shl one y - one).toInt = ((2 ^ y.toNat : Nat) : Int) - 1 := by
+      rw [BitVec.toInt_sub, hsp, show (one : Int64).toInt = 1 from by decide]
+      apply Int.bmod_eq_of_le <;> omega
+    have haddi : (x + (shl one y - one)).toInt =
+        x.toInt + ((2 ^ y.toNat : Nat) : Int) - 1 := by
+      rw [BitVec.toInt_add, hsm]
+      rw [show x.toInt + (((2 ^ y.toNat : Nat) : Int) - 1) =
+        x.toInt + ((2 ^ y.toNat : Nat) : Int) - 1 by omega]
+      apply Int.bmod_eq_of_le <;> omega
+    rw [hL, shr_div_two_p]
+    congr 1
+    change x.toInt.tdiv ((2 ^ y.toNat : Nat) : Int) =
+      (x + (shl one y - one)).toInt / ((2 ^ y.toNat : Nat) : Int)
+    rw [haddi, int_tdiv_eq_of_neg (by omega) hxi]
+  · have hxi : 0 ≤ x.toInt := by
+      have h1 := hx
+      rw [show lt x zero = decide (x.toInt < (zero : Int64).toInt)
+            from BitVec.slt_eq_decide,
+        show (zero : Int64).toInt = 0 from by decide] at h1
+      simp only [decide_eq_true_eq] at h1
+      omega
+    rw [if_neg hx, hL, shr_div_two_p]
+    congr 1
+    exact Int.tdiv_eq_ediv_of_nonneg hxi
+
+/-- 64-bit normalization used in `Int64.shrx_shr_2`. -/
+theorem sub_iwordsize_toNat (y : Int64) (h : ltu y (repr 63) = true) :
+    (sub iwordsize y).toNat = 64 - y.toNat := by
+  have hy : y.toNat < 63 := by
+    have h1 := h
+    change BitVec.ult y (repr 63) = true at h1
+    rw [BitVec.ult_eq_decide] at h1
+    have e : (repr 63).toNat = 63 := by decide
+    rw [e] at h1
+    exact of_decide_eq_true h1
+  change (iwordsize - y).toNat = 64 - y.toNat
+  rw [BitVec.toNat_sub]
+  have hi : iwordsize.toNat = 64 := by decide
+  rw [hi]
+  omega
+
+/-- 64-bit low-mask normalization used in `Int64.shrx_shr_2`. -/
+theorem sub_shl_one_toNat (y : Int64) (h : ltu y (repr 63) = true) :
+    (sub (shl one y) one).toNat = 2 ^ y.toNat - 1 := by
+  have hy : y.toNat < 63 := by
+    have h1 := h
+    change BitVec.ult y (repr 63) = true at h1
+    rw [BitVec.ult_eq_decide] at h1
+    have e : (repr 63).toNat = 63 := by decide
+    rw [e] at h1
+    exact of_decide_eq_true h1
+  change (1#64 <<< y - 1#64).toNat = 2 ^ y.toNat - 1
+  rw [BitVec.toNat_sub, BitVec.shiftLeft_eq' (x := 1#64) (y := y),
+    BitVec.toNat_shiftLeft]
+  simp only [BitVec.toNat_ofNat, Nat.shiftLeft_eq]
+  have hp : 2 ^ y.toNat < 2 ^ 64 :=
+    (Nat.pow_lt_pow_iff_right (by decide)).mpr (by omega)
+  simp only [Nat.mod_eq_of_lt hp,
+    Nat.mod_eq_of_lt (by decide : 1 < 2 ^ 64), Nat.one_mul]
+  exact nat_modulus_sub_one_add (Nat.two_pow_pos _) hp
+
+/-- 64-bit mask identity used in `Int64.shrx_shr_2`. -/
+theorem shru_mone_sub_iwordsize (y : Int64) (h : ltu y (repr 63) = true) :
+    shru mone (sub iwordsize y) = sub (shl one y) one := by
+  have hy : y.toNat < 63 := by
+    have h1 := h
+    change BitVec.ult y (repr 63) = true at h1
+    rw [BitVec.ult_eq_decide] at h1
+    have e : (repr 63).toNat = 63 := by decide
+    rw [e] at h1
+    exact of_decide_eq_true h1
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  have hi64 : i < 64 := hi
+  show (shru mone (sub iwordsize y)).getLsbD i =
+    (sub (shl one y) one).getLsbD i
+  simp only [shru, BitVec.ushiftRight_eq', BitVec.getLsbD_ushiftRight,
+    sub_iwordsize_toNat y h]
+  change mone.toNat.testBit (64 - y.toNat + i) =
+    (sub (shl one y) one).toNat.testBit i
+  rw [sub_shl_one_toNat y h, Nat.testBit_two_pow_sub_one,
+    BitVec.testBit_toNat]
+  by_cases hiY : i < y.toNat
+  · rw [mone_allOnes, BitVec.getLsbD_allOnes,
+      decide_eq_true (by omega), decide_eq_true hiY]
+  · rw [mone_allOnes, BitVec.getLsbD_allOnes,
+      decide_eq_false (by omega), decide_eq_false hiY]
+
+/-- `Int64.shrx_shr_2`: branch-free characterization of truncating signed
+    division by a power of two. -/
+theorem shrx_shr_2 (x y : Int64) (h : ltu y (repr 63) = true) :
+    shrx x y =
+      shr (add x (shru (shr x (repr 63)) (sub iwordsize y))) y := by
+  rw [shrx_shr x y h]
+  congr 1
+  have hs := shr_lt_zero x
+  have hw : repr (wordsize - 1) = repr 63 := by decide
+  rw [hw] at hs
+  rw [hs]
+  cases hneg : lt x zero
+  · simp only [Bool.false_eq_true, if_false]
+    have hz : shru zero (sub iwordsize y) = zero := by
+      show (0#64 >>> (sub iwordsize y)) = 0#64
+      exact BitVec.zero_ushiftRight
+    rw [hz, add_zero]
+  · simp only [if_true]
+    rw [shru_mone_sub_iwordsize y h]
+
+/-- `Int64.is_power2`: return the base-two logarithm when the input is a
+    power of two. -/
+def is_power2 (x : Int64) : Option Int64 :=
+  if x.toNat = 2 ^ x.toNat.log2 then some (repr (x.toNat.log2 : Int)) else none
+
+/-- `Int64.is_power2'`: mixed-width variant returning the logarithm as an
+    `Int32`. -/
+def is_power2' (x : Int64) : Option Int32 :=
+  if x.toNat = 2 ^ x.toNat.log2
+  then some (I32.repr (x.toNat.log2 : Int))
+  else none
+
+private theorem is_power2_sound (n logn : Int64) (h : is_power2 n = some logn) :
+    n.toNat = 2 ^ logn.toNat ∧ logn.toNat < 64 := by
+  unfold is_power2 at h
+  by_cases hp : n.toNat = 2 ^ n.toNat.log2
+  · rw [if_pos hp] at h
+    have hlog : n.toNat.log2 < 64 := by
+      cases Nat.lt_or_ge n.toNat.log2 64 with
+      | inl hk => exact hk
+      | inr hk =>
+        have h64 : (2 : Nat) ^ 64 ≤ 2 ^ n.toNat.log2 :=
+          Nat.pow_le_pow_right (by decide) hk
+        have hn := n.isLt
+        omega
+    have hlogn : logn = repr (n.toNat.log2 : Int) := (Option.some.inj h).symm
+    have htoNat : logn.toNat = n.toNat.log2 := by
+      rw [hlogn]
+      simp only [repr, BitVec.ofInt_natCast, BitVec.toNat_ofNat]
+      exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hlog (by decide))
+    rw [htoNat]
+    exact ⟨hp, hlog⟩
+  · rw [if_neg hp] at h
+    exact absurd h (by simp)
+
+private theorem is_power2'_sound (n : Int64) (logn : Int32)
+    (h : is_power2' n = some logn) :
+    n.toNat = 2 ^ logn.toNat ∧ logn.toNat < 64 := by
+  unfold is_power2' at h
+  by_cases hp : n.toNat = 2 ^ n.toNat.log2
+  · rw [if_pos hp] at h
+    have hlog : n.toNat.log2 < 64 := by
+      cases Nat.lt_or_ge n.toNat.log2 64 with
+      | inl hk => exact hk
+      | inr hk =>
+        have h64 : (2 : Nat) ^ 64 ≤ 2 ^ n.toNat.log2 :=
+          Nat.pow_le_pow_right (by decide) hk
+        have hn := n.isLt
+        omega
+    have hlogn : logn = I32.repr (n.toNat.log2 : Int) := (Option.some.inj h).symm
+    have htoNat : logn.toNat = n.toNat.log2 := by
+      rw [hlogn]
+      simp only [I32.repr, BitVec.ofInt_natCast, BitVec.toNat_ofNat]
+      exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hlog (by decide))
+    rw [htoNat]
+    exact ⟨hp, hlog⟩
+  · rw [if_neg hp] at h
+    exact absurd h (by simp)
+
+/-- `Int64.is_power2'_rng`: the 32-bit logarithm is in `[0, 64)`. -/
+theorem is_power2'_rng (n : Int64) (logn : Int32)
+    (h : is_power2' n = some logn) :
+    0 ≤ I32.unsigned logn ∧ I32.unsigned logn < (wordsize : Int) := by
+  obtain ⟨-, hlt⟩ := is_power2'_sound n logn h
+  show (0 : Int) ≤ (logn.toNat : Int) ∧ (logn.toNat : Int) < 64
+  omega
+
+/-- `Int64.is_power2'_range`: a recognized 32-bit logarithm is a valid
+    64-bit shift count. -/
+theorem is_power2'_range (n : Int64) (logn : Int32)
+    (h : is_power2' n = some logn) : I32.ltu logn iwordsize' = true := by
+  obtain ⟨-, hlt⟩ := is_power2'_sound n logn h
+  show BitVec.ult logn iwordsize' = true
+  rw [BitVec.ult_eq_decide]
+  have e : iwordsize'.toNat = 64 := by decide
+  rw [e]
+  simpa using hlt
+
+/-- `Int64.is_power2'_correct`: arithmetic characterization of the
+    mixed-width power-of-two test. -/
+theorem is_power2'_correct (n : Int64) (logn : Int32)
+    (h : is_power2' n = some logn) :
+    unsigned n = 2 ^ logn.toNat := by
+  obtain ⟨he, -⟩ := is_power2'_sound n logn h
+  simp only [unsigned, he]
+  exact Int.natCast_pow 2 logn.toNat
+
+/-- `Int64.shl'_mul_two_p`: a mixed-width left shift is multiplication by
+    the corresponding power of two. -/
+theorem shl'_mul_two_p (x : Int64) (y : Int32) :
+    shl' x y = mul x (repr ((2 ^ y.toNat : Nat) : Int)) := by
+  have hc : (repr (I32.unsigned y)).toNat = y.toNat := by
+    simp only [repr, I32.unsigned, BitVec.toNat_ofInt]
+    rw [Int.emod_eq_of_lt (by omega)
+      (by norm_cast; exact Nat.lt_of_lt_of_le y.isLt (by omega)), Int.toNat_natCast]
+  show x <<< repr (I32.unsigned y) = x * BitVec.ofInt 64 ((2 ^ y.toNat : Nat) : Int)
+  rw [BitVec.shiftLeft_eq', hc, BitVec.shiftLeft_eq_mul_twoPow,
+    BitVec.ofInt_natCast]
+  congr 1
+  apply BitVec.eq_of_toNat_eq
+  rw [BitVec.toNat_twoPow, BitVec.toNat_ofNat]
+
+/-- `Int64.shl'_one_two_p`. -/
+theorem shl'_one_two_p (y : Int32) :
+    shl' one y = repr ((2 ^ y.toNat : Nat) : Int) := by
+  rw [shl'_mul_two_p, mul_commut, mul_one]
+
+/-- `Int64.shl'_mul`: shifting is multiplication by the shifted value of
+    one. -/
+theorem shl'_mul (x : Int64) (y : Int32) : shl' x y = mul x (shl' one y) := by
+  rw [shl'_one_two_p, shl'_mul_two_p]
+
+/-- `Int64.mul_pow2'`: multiplication by a power recognized with a 32-bit
+    logarithm is the corresponding mixed-width left shift. -/
+theorem mul_pow2' (x n : Int64) (logn : Int32)
+    (h : is_power2' n = some logn) : mul x n = shl' x logn := by
+  rw [shl'_mul, shl'_one_two_p]
+  congr 1
+  rw [← repr_unsigned n]
+  congr 1
+  have hc := is_power2'_correct n logn h
+  exact hc
+
+/-- `Int64.shl'_zero`. -/
+theorem shl'_zero (x : Int64) : shl' x I32.zero = x := by
+  simp [shl', shl, I32.unsigned_zero, repr, BitVec.shiftLeft_eq']
+
+/-- `Int64.shru'_zero`. -/
+theorem shru'_zero (x : Int64) : shru' x I32.zero = x := by
+  simp [shru', shru, I32.unsigned_zero, repr, BitVec.ushiftRight_eq']
+
+/-- `Int64.shr'_zero`. -/
+theorem shr'_zero (x : Int64) : shr' x I32.zero = x := by
+  simp [shr', shr, I32.unsigned_zero, repr, BitVec.sshiftRight_eq']
+
+/-- `Int64.shrx'_zero`. -/
+theorem shrx'_zero (x : Int64) : shrx' x I32.zero = x := by
+  unfold shrx'
+  rw [shl'_zero, divs_one]
+
+private theorem mixed_count_toNat (y : Int32) :
+    (repr (I32.unsigned y)).toNat = y.toNat := by
+  simp only [repr, I32.unsigned, BitVec.toNat_ofInt]
+  rw [Int.emod_eq_of_lt (by omega)
+    (by norm_cast; exact Nat.lt_of_lt_of_le y.isLt (by omega)), Int.toNat_natCast]
+
+/-- `Int64.shrx'_shr_2`: mixed-width branch-free characterization of
+    truncating signed division by a power of two. -/
+theorem shrx'_shr_2 (x : Int64) (y : Int32)
+    (h : I32.ltu y (I32.repr 63) = true) :
+    shrx' x y =
+      shr' (add x (shru' (shr' x (I32.repr 63))
+        (I32.sub (I32.repr 64) y))) y := by
+  have hy : y.toNat < 63 := by
+    change BitVec.ult y (I32.repr 63) = true at h
+    rw [BitVec.ult_eq_decide] at h
+    have e : (I32.repr 63).toNat = 63 := by decide
+    rw [e] at h
+    exact of_decide_eq_true h
+  have hy64 : ltu (repr (I32.unsigned y)) (repr 63) = true := by
+    show BitVec.ult (repr (I32.unsigned y)) (repr 63) = true
+    rw [BitVec.ult_eq_decide, mixed_count_toNat]
+    have e : (repr 63).toNat = 63 := by decide
+    rw [e]
+    exact decide_eq_true hy
+  have hsub32 : (I32.sub (I32.repr 64) y).toNat = 64 - y.toNat := by
+    change (I32.repr 64 - y).toNat = 64 - y.toNat
+    rw [BitVec.toNat_sub]
+    have e : (I32.repr 64).toNat = 64 := by decide
+    rw [e]
+    omega
+  have hsub :
+      repr (I32.unsigned (I32.sub (I32.repr 64) y)) =
+        sub iwordsize (repr (I32.unsigned y)) := by
+    apply BitVec.eq_of_toNat_eq
+    rw [mixed_count_toNat, sub_iwordsize_toNat _ hy64, mixed_count_toNat,
+      hsub32]
+  change shrx x (repr (I32.unsigned y)) =
+    shr (add x
+      (shru (shr x (repr (I32.unsigned (I32.repr 63))))
+        (repr (I32.unsigned (I32.sub (I32.repr 64) y)))))
+      (repr (I32.unsigned y))
+  have h63 : repr (I32.unsigned (I32.repr 63)) = repr 63 := by decide
+  rw [h63, hsub]
+  exact shrx_shr_2 x (repr (I32.unsigned y)) hy64
+
+private theorem mixed_count_add_toNat (y z : Int32)
+    (hy : I32.ltu y iwordsize' = true) (hz : I32.ltu z iwordsize' = true) :
+    (I32.add y z).toNat = y.toNat + z.toNat := by
+  have hy' := I32.ltu_inv y iwordsize' hy
+  have hz' := I32.ltu_inv z iwordsize' hz
+  have hi : I32.unsigned iwordsize' = 64 := by decide
+  rw [hi] at hy' hz'
+  simp only [I32.unsigned] at hy' hz'
+  change (y + z).toNat = y.toNat + z.toNat
+  rw [BitVec.toNat_add]
+  apply Nat.mod_eq_of_lt
+  exact Nat.lt_trans (show y.toNat + z.toNat < 128 by omega) (by decide)
+
+/-- `Int64.shl'_shl'`: composition of in-range mixed-width left shifts. -/
+theorem shl'_shl' (x : Int64) (y z : Int32)
+    (hy : I32.ltu y iwordsize' = true) (hz : I32.ltu z iwordsize' = true)
+    (_hs : I32.ltu (I32.add y z) iwordsize' = true) :
+    shl' (shl' x y) z = shl' x (I32.add y z) := by
+  simp only [shl', shl, BitVec.shiftLeft_eq', mixed_count_toNat,
+    mixed_count_add_toNat y z hy hz]
+  rw [BitVec.shiftLeft_add]
+
+/-- `Int64.shru'_shru'`: composition of in-range mixed-width logical
+    right shifts. -/
+theorem shru'_shru' (x : Int64) (y z : Int32)
+    (hy : I32.ltu y iwordsize' = true) (hz : I32.ltu z iwordsize' = true)
+    (_hs : I32.ltu (I32.add y z) iwordsize' = true) :
+    shru' (shru' x y) z = shru' x (I32.add y z) := by
+  simp only [shru', shru, BitVec.ushiftRight_eq', mixed_count_toNat,
+    mixed_count_add_toNat y z hy hz]
+  rw [← BitVec.shiftRight_add]
+
+/-- `Int64.shr'_shr'`: composition of in-range mixed-width arithmetic
+    right shifts. -/
+theorem shr'_shr' (x : Int64) (y z : Int32)
+    (hy : I32.ltu y iwordsize' = true) (hz : I32.ltu z iwordsize' = true)
+    (_hs : I32.ltu (I32.add y z) iwordsize' = true) :
+    shr' (shr' x y) z = shr' x (I32.add y z) := by
+  simp only [shr', shr, BitVec.sshiftRight_eq', mixed_count_toNat,
+    mixed_count_add_toNat y z hy hz]
+  rw [← BitVec.sshiftRight_add]
+
+/-- `Int64.divu_pow2'`: mixed-width unsigned division by a recognized power
+    of two is logical right shift. -/
+theorem divu_pow2' (x n : Int64) (logn : Int32)
+    (h : is_power2' n = some logn) : divu x n = shru' x logn := by
+  obtain ⟨he, hlt⟩ := is_power2'_sound n logn h
+  have hn : n = BitVec.twoPow 64 logn.toNat := by
+    apply BitVec.eq_of_toNat_eq
+    rw [BitVec.toNat_twoPow_of_lt hlt, he]
+  have hc : (repr (I32.unsigned logn)).toNat = logn.toNat := by
+    simp only [repr, I32.unsigned, BitVec.toNat_ofInt]
+    rw [Int.emod_eq_of_lt (by omega)
+      (by norm_cast; exact Nat.lt_of_lt_of_le logn.isLt (by omega)), Int.toNat_natCast]
+  show x / n = x >>> repr (I32.unsigned logn)
+  rw [hn, BitVec.udiv_twoPow_eq_of_lt hlt, BitVec.ushiftRight_eq', hc]
+
+/-- `Int64.is_power2_rng`: the returned logarithm lies in
+    `[0, wordsize)`. -/
+theorem is_power2_rng (n logn : Int64) (h : is_power2 n = some logn) :
+    0 ≤ unsigned logn ∧ unsigned logn < (wordsize : Int) := by
+  obtain ⟨-, hlt⟩ := is_power2_sound n logn h
+  show (0 : Int) ≤ (logn.toNat : Int) ∧ (logn.toNat : Int) < 64
+  omega
+
+/-- `Int64.is_power2_range`: a recognized logarithm is a valid shift count. -/
+theorem is_power2_range (n logn : Int64) (h : is_power2 n = some logn) :
+    ltu logn iwordsize = true := by
+  obtain ⟨-, hlt⟩ := is_power2_sound n logn h
+  show BitVec.ult logn iwordsize = true
+  rw [BitVec.ult_eq_decide]
+  have e : iwordsize.toNat = 64 := by decide
+  rw [e]
+  simpa using hlt
+
+/-- `Int64.is_power2_correct`: a recognized value is exactly two raised
+    to the returned logarithm. -/
+theorem is_power2_correct (n logn : Int64) (h : is_power2 n = some logn) :
+    unsigned n = 2 ^ logn.toNat := by
+  obtain ⟨he, -⟩ := is_power2_sound n logn h
+  simp only [unsigned, he]
+  exact Int.natCast_pow 2 logn.toNat
+
+/-- `Int64.is_power2_two_p`: every in-range power of two is recognized. -/
+theorem is_power2_two_p (n : Nat) (h : n < wordsize) :
+    is_power2 (repr ((2 ^ n : Nat) : Int)) = some (repr (n : Int)) := by
+  have h' : n < 64 := h
+  have ht : (repr ((2 ^ n : Nat) : Int)).toNat = 2 ^ n := by
+    simp only [repr, BitVec.ofInt_natCast, BitVec.toNat_ofNat]
+    exact Nat.mod_eq_of_lt ((Nat.pow_lt_pow_iff_right (by decide)).mpr h')
+  unfold is_power2
+  rw [ht, Nat.log2_two_pow]
+  simp
+
+/-- `Int64.divu_pow2`: unsigned division by a power of two is a logical
+    right shift. -/
+theorem divu_pow2 (x n logn : Int64) (h : is_power2 n = some logn) :
+    divu x n = shru x logn := by
+  obtain ⟨he, hlt⟩ := is_power2_sound n logn h
+  have hn : n = BitVec.twoPow 64 logn.toNat := by
+    apply BitVec.eq_of_toNat_eq
+    rw [BitVec.toNat_twoPow_of_lt hlt, he]
+  show x / n = x >>> logn
+  rw [hn, BitVec.udiv_twoPow_eq_of_lt hlt, BitVec.ushiftRight_eq']
+
+/-- `Int64.divs_pow2`: signed division by a power of two is `shrx`. -/
+theorem divs_pow2 (x n logn : Int64) (h : is_power2 n = some logn) :
+    divs x n = shrx x logn := by
+  obtain ⟨he, hlt⟩ := is_power2_sound n logn h
+  have hn : n = shl one logn := by
+    apply BitVec.eq_of_toNat_eq
+    rw [he, show shl one logn = BitVec.twoPow 64 logn.toNat
+          from BitVec.shiftLeft_eq' (x := one) (y := logn),
+      BitVec.toNat_twoPow_of_lt hlt]
+  show divs x n = divs x (shl one logn)
+  rw [← hn]
+
+/-- `Int64.shrx_zero`: division by `2^0` is the identity. -/
+theorem shrx_zero (x : Int64) : shrx x zero = x := by
+  have h : shl one zero = one := by decide
+  unfold shrx
+  rw [h, divs_one]
+
+/-- `Int64.modu_and`: unsigned modulus by `2^n` is masking with
+    `2^n - 1`. -/
+theorem modu_and (x n logn : Int64) (h : is_power2 n = some logn) :
+    modu x n = and x (sub n one) := by
+  obtain ⟨he, hlt⟩ := is_power2_sound n logn h
+  have hp := Nat.two_pow_pos logn.toNat
+  apply BitVec.eq_of_toNat_eq
+  show (x % n).toNat = (x &&& (n - 1#64)).toNat
+  have hsub : (n - 1#64).toNat = 2 ^ logn.toNat - 1 := by
+    have h1 : (n - 1#64).toNat = (2 ^ 64 - (1#64).toNat + n.toNat) % 2 ^ 64 :=
+      BitVec.toNat_sub n 1#64
+    have h2 : (2 : Nat) ^ logn.toNat < 2 ^ 64 :=
+      (Nat.pow_lt_pow_iff_right (by decide)).mpr hlt
+    rw [h1, he]
+    have e : (1#64).toNat = 1 := rfl
+    rw [e]
+    omega
+  rw [BitVec.toNat_umod, BitVec.toNat_and, hsub, he, nat_and_two_pow_sub_one]
 
 /-! ### Decomposing 64-bit integers into 32-bit halves —
   Integers.v `Int64.loword`, `Int64.hiword`, `Int64.ofwords`.
@@ -2471,8 +3572,163 @@ theorem ofwords_recompose (n : Int64) : ofwords (hiword n) (loword n) = n := by
     have e2 : 32 + (i - 32) = i := by omega
     simp [ofwords, hiword, loword, hc, h64, e1, e2]
 
--- TODO: `ofwords_add` (`ofwords hi lo = repr (unsigned hi * 2^32 +
--- unsigned lo)`) and the `decompose_*` arithmetic theorems.
+/-- Structural form of `Int64.ofwords`: concatenation of the high and low
+    32-bit words.  This is the `BitVec` counterpart of its CompCert
+    shift-and-or definition. -/
+theorem ofwords_eq_append (hi lo : Int32) : ofwords hi lo = hi ++ lo := by
+  apply BitVec.eq_of_toNat_eq
+  have hhi : hi.toNat < 2 ^ 64 := Nat.lt_of_lt_of_le hi.isLt (by omega)
+  have hlo : lo.toNat < 2 ^ 64 := Nat.lt_of_lt_of_le lo.isLt (by omega)
+  have hsh : hi.toNat <<< 32 < 2 ^ 64 := by
+    rw [Nat.shiftLeft_eq]
+    have hh := hi.isLt
+    omega
+  simp only [ofwords, BitVec.toNat_or, BitVec.toNat_shiftLeft,
+    BitVec.toNat_setWidth, BitVec.toNat_append]
+  rw [Nat.mod_eq_of_lt hhi, Nat.mod_eq_of_lt hlo, Nat.mod_eq_of_lt hsh]
+
+/-- `Int64.ofwords_add`: assembling two words agrees with the arithmetic
+    representation `hi * 2^32 + lo`. -/
+theorem ofwords_add (lo hi : Int32) :
+    ofwords hi lo = repr (I32.unsigned hi * 2 ^ 32 + I32.unsigned lo) := by
+  rw [ofwords_eq_append]
+  apply BitVec.eq_of_toNat_eq
+  rw [BitVec.toNat_append,
+    ← Nat.shiftLeft_add_eq_or_of_lt lo.isLt hi.toNat, Nat.shiftLeft_eq]
+  simp only [repr, I32.unsigned, BitVec.toNat_ofInt]
+  have hb : hi.toNat * 2 ^ 32 + lo.toNat < 2 ^ 64 := by
+    have hh := hi.isLt
+    have hl := lo.isLt
+    omega
+  norm_cast
+  rw [show 32 + 32 = 64 by omega, Nat.mod_eq_of_lt hb]
+  exact (Int.toNat_natCast _).symm
+
+/-- `Int64.ofwords_add'`: unsigned value of an assembled pair of words. -/
+theorem ofwords_add' (lo hi : Int32) :
+    unsigned (ofwords hi lo) = I32.unsigned hi * 2 ^ 32 + I32.unsigned lo := by
+  rw [ofwords_add]
+  apply unsigned_repr
+  · have hh := I32.unsigned_range hi
+    have hl := I32.unsigned_range lo
+    omega
+  · have hh := I32.unsigned_range hi
+    have hl := I32.unsigned_range lo
+    simp only [I32.modulus] at hh hl
+    simp only [max_unsigned]
+    omega
+
+/-- `Int64.decompose_and`: bitwise conjunction distributes over the two
+    32-bit halves of an assembled word. -/
+theorem decompose_and (xh xl yh yl : Int32) :
+    and (ofwords xh xl) (ofwords yh yl) =
+      ofwords (I32.and xh yh) (I32.and xl yl) := by
+  simp only [ofwords_eq_append, and, I32.and]
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp only [BitVec.getLsbD_and, BitVec.getLsbD_append]
+  split <;> rfl
+
+/-- `Int64.decompose_or`: bitwise disjunction distributes over the two
+    32-bit halves of an assembled word. -/
+theorem decompose_or (xh xl yh yl : Int32) :
+    or (ofwords xh xl) (ofwords yh yl) =
+      ofwords (I32.or xh yh) (I32.or xl yl) := by
+  simp only [ofwords_eq_append, or, I32.or]
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp only [BitVec.getLsbD_or, BitVec.getLsbD_append]
+  split <;> rfl
+
+/-- `Int64.decompose_xor`: bitwise exclusive-or distributes over the two
+    32-bit halves of an assembled word. -/
+theorem decompose_xor (xh xl yh yl : Int32) :
+    xor (ofwords xh xl) (ofwords yh yl) =
+      ofwords (I32.xor xh yh) (I32.xor xl yl) := by
+  simp only [ofwords_eq_append, xor, I32.xor]
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp only [BitVec.getLsbD_xor, BitVec.getLsbD_append]
+  split <;> rfl
+
+/-- `Int64.decompose_not`: bitwise complement distributes over the two
+    32-bit halves of an assembled word. -/
+theorem decompose_not (xh xl : Int32) :
+    not (ofwords xh xl) = ofwords (I32.not xh) (I32.not xl) := by
+  unfold not I32.not
+  rw [← decompose_xor]
+  have hm : mone = ofwords I32.mone I32.mone := by decide
+  rw [hm]
+
+/-- `Int64.decompose_ltu`: unsigned comparison of assembled words is
+    lexicographic comparison of their high and low halves. -/
+theorem decompose_ltu (xh xl yh yl : Int32) :
+    ltu (ofwords xh xl) (ofwords yh yl) =
+      if I32.eq xh yh then I32.ltu xl yl else I32.ltu xh yh := by
+  by_cases he : xh = yh
+  · subst yh
+    rw [I32.eq_true, if_pos rfl]
+    unfold ltu I32.ltu
+    rw [BitVec.ult_eq_decide, BitVec.ult_eq_decide,
+      ofwords_eq_append, ofwords_eq_append, BitVec.toNat_append,
+      BitVec.toNat_append]
+    rw [← Nat.shiftLeft_add_eq_or_of_lt xl.isLt xh.toNat,
+      ← Nat.shiftLeft_add_eq_or_of_lt yl.isLt xh.toNat]
+    simp only [Nat.shiftLeft_eq]
+    simp only [decide_eq_decide]
+    omega
+  · rw [I32.eq_false _ _ he, if_neg (by simp)]
+    unfold ltu I32.ltu
+    rw [BitVec.ult_eq_decide, BitVec.ult_eq_decide,
+      ofwords_eq_append, ofwords_eq_append, BitVec.toNat_append,
+      BitVec.toNat_append]
+    rw [← Nat.shiftLeft_add_eq_or_of_lt xl.isLt xh.toNat,
+      ← Nat.shiftLeft_add_eq_or_of_lt yl.isLt yh.toNat]
+    simp only [Nat.shiftLeft_eq]
+    simp only [decide_eq_decide]
+    have hne : xh.toNat ≠ yh.toNat := fun h => he (BitVec.eq_of_toNat_eq h)
+    have hxl := xl.isLt
+    have hyl := yl.isLt
+    omega
+
+/-- Equality of assembled 64-bit words is componentwise equality of their
+    32-bit halves; the injectivity counterpart used by the CompCert
+    `decompose_*` family. -/
+theorem ofwords_eq_iff (xh xl yh yl : Int32) :
+    ofwords xh xl = ofwords yh yl ↔ xh = yh ∧ xl = yl := by
+  constructor
+  · intro h
+    constructor
+    · have hh := congrArg hiword h
+      simpa only [hi_ofwords] using hh
+    · have hl := congrArg loword h
+      simpa only [lo_ofwords] using hl
+  · rintro ⟨rfl, rfl⟩
+    rfl
+
+/-- Two 64-bit words are equal exactly when both of their 32-bit halves
+    are equal. -/
+theorem eq_iff_hiword_loword (x y : Int64) :
+    x = y ↔ hiword x = hiword y ∧ loword x = loword y := by
+  constructor
+  · rintro rfl
+    exact ⟨rfl, rfl⟩
+  · rintro ⟨hh, hl⟩
+    rw [← ofwords_recompose x, ← ofwords_recompose y, hh, hl]
+
+/-- An assembled word is zero exactly when both halves are zero. -/
+theorem ofwords_eq_zero_iff (xh xl : Int32) :
+    ofwords xh xl = zero ↔ xh = I32.zero ∧ xl = I32.zero := by
+  have hz : zero = ofwords I32.zero I32.zero := by decide
+  rw [hz, ofwords_eq_iff]
+
+/-- An assembled word is all ones exactly when both halves are all ones. -/
+theorem ofwords_eq_mone_iff (xh xl : Int32) :
+    ofwords xh xl = mone ↔ xh = I32.mone ∧ xl = I32.mone := by
+  have hm : mone = ofwords I32.mone I32.mone := by decide
+  rw [hm, ofwords_eq_iff]
+
+-- TODO: the remaining `decompose_*` arithmetic theorems.
 
 end I64
 

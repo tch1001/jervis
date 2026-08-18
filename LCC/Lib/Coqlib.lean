@@ -30,10 +30,8 @@ namespace LCC
 
 `Plt`/`Ple` and their basic properties (Coqlib.v lines on `Plt`, `Ple`).
 We define them on LCC's `Pos` via the `toNat` interpretation, which makes
-`omega` applicable after unfolding.
-
-Not ported: `positive_rec` Peano recursion (`positive_rec_base/succ`,
-`positive_Peano_ind`) — port on demand when a client file needs it. -/
+`omega` applicable after unfolding.  The Peano-style `positive_rec` and its
+induction law are implemented through the same interpretation. -/
 
 namespace Pos
 
@@ -99,6 +97,80 @@ theorem lt_le_trans {p q r : Pos} (h1 : lt p q) (h2 : le q r) : lt p r :=
     between the two orders; Coq gets it from `Pos.le_antisym`). -/
 theorem le_antisymm {p q : Pos} (h1 : le p q) (h2 : le q p) : p = q :=
   toNat_injective p q (Nat.le_antisymm h1 h2)
+
+private theorem toNat_ofNat_succ (n : Nat) :
+    (Pos.ofNat (n + 1)).toNat = n + 1 := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+      simp only [Pos.ofNat, Pos.toNat_succ, ih]
+
+private theorem ofNat_toNat (p : Pos) : Pos.ofNat p.toNat = p := by
+  apply Pos.toNat_injective
+  have hp : 1 ≤ p.toNat := by have := Pos.toNat_pos p; omega
+  have h := toNat_ofNat_succ (p.toNat - 1)
+  rwa [Nat.sub_add_cancel hp] at h
+
+private def positiveRecNat (v₁ : A) (f : Pos → A → A) : Nat → A
+  | 0 => v₁
+  | 1 => v₁
+  | n + 2 => f (Pos.ofNat (n + 1)) (positiveRecNat v₁ f (n + 1))
+
+private theorem positiveRecNat_succ (v₁ : A) (f : Pos → A → A)
+    (n : Nat) (hn : 0 < n) :
+    positiveRecNat v₁ f (n + 1) =
+      f (Pos.ofNat n) (positiveRecNat v₁ f n) := by
+  cases n with
+  | zero => omega
+  | succ n => rfl
+
+/-- `Coqlib.positive_rec`: recursion over positives in the order
+    `1, 2, 3, ...`, rather than over their binary constructors. -/
+def positiveRec (v₁ : A) (f : Pos → A → A) (p : Pos) : A :=
+  positiveRecNat v₁ f p.toNat
+
+/-- `Coqlib.positive_rec_base`. -/
+@[simp] theorem positiveRec_base (v₁ : A) (f : Pos → A → A) :
+    positiveRec v₁ f .xH = v₁ := rfl
+
+/-- `Coqlib.positive_rec_succ`. -/
+theorem positiveRec_succ (v₁ : A) (f : Pos → A → A) (p : Pos) :
+    positiveRec v₁ f p.succ = f p (positiveRec v₁ f p) := by
+  unfold positiveRec
+  rw [Pos.toNat_succ, positiveRecNat_succ v₁ f p.toNat (Pos.toNat_pos p),
+    ofNat_toNat]
+
+/-- `Coqlib.positive_Peano_ind`. -/
+theorem positivePeanoInd (P : Pos → Prop) (base : P .xH)
+    (step : ∀ p, P p → P p.succ) : ∀ p, P p := by
+  intro p
+  let rel : Pos → Pos → Prop := fun x y => x.toNat < y.toNat
+  have hwf : WellFounded rel := InvImage.wf Pos.toNat Nat.lt_wfRel.wf
+  apply WellFounded.induction hwf p
+  intro x ih
+  by_cases hone : x = .xH
+  · simpa [hone] using base
+  · have hx : 1 < x.toNat := by
+      have hpos := Pos.toNat_pos x
+      by_cases hlt : 1 < x.toNat
+      · exact hlt
+      · have heq : x.toNat = 1 := by omega
+        exact (hone (Pos.toNat_injective x .xH heq)).elim
+    let pred := Pos.ofNat (x.toNat - 1)
+    have hpredNat : pred.toNat = x.toNat - 1 := by
+      dsimp [pred]
+      have h := toNat_ofNat_succ (x.toNat - 2)
+      have htwo : 2 ≤ x.toNat := by omega
+      rwa [show x.toNat - 2 + 1 = x.toNat - 1 by omega] at h
+    have hpred : rel pred x := by
+      simp only [rel, hpredNat]
+      omega
+    have hsucc : pred.succ = x := by
+      apply Pos.toNat_injective
+      rw [Pos.toNat_succ, hpredNat]
+      omega
+    rw [← hsucc]
+    exact step pred (ih pred hpred)
 
 end Pos
 

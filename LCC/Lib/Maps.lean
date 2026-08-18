@@ -1,6 +1,6 @@
 /-
   LCC — Lean C Compiler
-  Port of CompCert `lib/Maps.v`, first slice: the `PTree` module —
+  Port of CompCert `lib/Maps.v`: the `PTree` module —
   finite maps over positive keys, in the canonical binary-trie
   representation CompCert adopted in 2021 (Appel & Leroy, "Efficient
   Extensional Binary Tries"). Nonempty trees `tree'` make the
@@ -19,8 +19,8 @@
   `elements_keys_norepet`, `elements_extensional`, `elements_remove`),
   `fold`/`fold1` (`fold_spec`, `fold1_spec`), and the `PMap` module of
   total maps (`gi`, `gss`, `gso`, `gsspec`, `gsident`, `gmap`, `set2`).
-  Still to port: `elements_canonical_order`, and the `IMap`/`ITree`/`ZMap`
-  functor instances.
+  The canonical-elements relation and the indexed-map layer (`IndexedType`,
+  `IMap`, `ZIndexed`, and `ZMap`) are ported as well.
 -/
 import LCC.Lib.Positive
 import LCC.Lib.Coqlib
@@ -1234,5 +1234,132 @@ theorem set2 (i : Pos) (x y : A) (m : t A) :
   simp [set, PTree.set2]
 
 end PMap
+
+/-! ## Maps over types with an injective positive index
+
+This is the Lean counterpart of CompCert's `INDEXED_TYPE` and `IMap`
+functor.  Keeping the index injection as data makes the construction usable
+for later key types without reproducing the map proofs. -/
+
+/-- A key type equipped with an injective encoding into positive numbers. -/
+structure IndexedType where
+  Key : Type u
+  index : Key → Pos
+  index_injective : Function.Injective index
+  keyDecidableEq : DecidableEq Key
+
+namespace IMap
+
+variable (X : IndexedType.{u})
+
+abbrev elt := X.Key
+abbrev t (_X : IndexedType.{u}) (A : Type v) := PMap.t A
+
+instance : DecidableEq X.Key := X.keyDecidableEq
+
+def init (x : A) : t X A := PMap.init x
+def get (i : X.Key) (m : t X A) : A := PMap.get (X.index i) m
+def set (i : X.Key) (x : A) (m : t X A) : t X A :=
+  PMap.set (X.index i) x m
+def map (f : A → B) (m : t X A) : t X B := PMap.map f m
+
+@[simp] theorem gi (x : A) (i : X.Key) : get X i (init X x) = x := PMap.gi ..
+
+theorem gss (i : X.Key) (x : A) (m : t X A) :
+    get X i (set X i x m) = x := PMap.gss ..
+
+theorem gso (i j : X.Key) (x : A) (m : t X A) (h : i ≠ j) :
+    get X i (set X j x m) = get X i m := by
+  apply PMap.gso
+  exact fun e => h (X.index_injective e)
+
+theorem gsspec (i j : X.Key) (x : A) (m : t X A) :
+    get X i (set X j x m) = if i = j then x else get X i m := by
+  by_cases h : i = j
+  · subst j; simp [gss]
+  · simp [h, gso X i j x m h]
+
+theorem gmap (f : A → B) (i : X.Key) (m : t X A) :
+    get X i (map X f m) = f (get X i m) := PMap.gmap ..
+
+theorem set2 (i : X.Key) (x y : A) (m : t X A) :
+    set X i y (set X i x m) = set X i y m := PMap.set2 ..
+
+end IMap
+
+namespace ZIndexed
+
+/-- CompCert's injective encoding of signed integers as positives. -/
+def index : Int → Pos
+  | .ofNat n => match n with
+    | 0 => .xH
+    | n + 1 => .xO (Pos.ofNat (n + 1))
+  | .negSucc n => .xI (Pos.ofNat (n + 1))
+
+private theorem ofNat_toNat_succ (n : Nat) :
+    (Pos.ofNat (n + 1)).toNat = n + 1 := by
+  induction n with
+  | zero => rfl
+  | succ n ih => simp only [Pos.ofNat, Pos.toNat_succ, ih]
+
+theorem index_injective : Function.Injective index := by
+  intro x y h
+  cases x with
+  | ofNat m =>
+    cases y with
+    | ofNat n =>
+      cases m with
+      | zero => cases n <;> simp_all [index]
+      | succ m =>
+        cases n with
+        | zero => simp [index] at h
+        | succ n =>
+          simp only [index, Pos.xO.injEq] at h
+          have hn := congrArg Pos.toNat h
+          simp only [ofNat_toNat_succ] at hn
+          have : m = n := by omega
+          subst n
+          rfl
+    | negSucc n => cases m <;> simp [index] at h
+  | negSucc m =>
+    cases y with
+    | ofNat n => cases n <;> simp [index] at h
+    | negSucc n =>
+      simp only [index, Pos.xI.injEq] at h
+      have hn := congrArg Pos.toNat h
+      simp only [ofNat_toNat_succ] at hn
+      have : m = n := by omega
+      subst n
+      rfl
+
+def type : IndexedType where
+  Key := Int
+  index := index
+  index_injective := index_injective
+  keyDecidableEq := inferInstance
+
+end ZIndexed
+
+/-! `ZMap`, CompCert's total maps indexed by mathematical integers. -/
+namespace ZMap
+
+abbrev t (A : Type u) := IMap.t ZIndexed.type A
+def init (x : A) : t A := IMap.init ZIndexed.type x
+def get (i : Int) (m : t A) : A := IMap.get ZIndexed.type i m
+def set (i : Int) (x : A) (m : t A) : t A := IMap.set ZIndexed.type i x m
+def map (f : A → B) (m : t A) : t B := IMap.map ZIndexed.type f m
+
+@[simp] theorem gi (x : A) (i : Int) : get i (init x) = x := IMap.gi ..
+theorem gss (i : Int) (x : A) (m : t A) : get i (set i x m) = x := IMap.gss ..
+theorem gso (i j : Int) (x : A) (m : t A) (h : i ≠ j) :
+    get i (set j x m) = get i m := IMap.gso _ _ _ _ _ h
+theorem gsspec (i j : Int) (x : A) (m : t A) :
+    get i (set j x m) = if i = j then x else get i m := IMap.gsspec ..
+theorem gmap (f : A → B) (i : Int) (m : t A) :
+    get i (map f m) = f (get i m) := IMap.gmap ..
+theorem set2 (i : Int) (x y : A) (m : t A) :
+    set i y (set i x m) = set i y m := IMap.set2 ..
+
+end ZMap
 
 end LCC

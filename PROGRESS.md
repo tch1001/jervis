@@ -46,51 +46,41 @@ genuinely disjoint.
   file per agent — never edit a shared progress file.)
 - Do not git commit (the orchestrator commits).
 
-## Status (2026-07-29, wave 4/5 COMPLETE — wave 5 IN FLIGHT)
+## Status (2026-08-19 — final frontend/driver integration checkpoint)
 
-~17,900 lines, zero sorry/axioms, root build green (commit `ac31d76`).
-Done (see README table): everything from wave 3, PLUS
-Common/Memory (full pre-injection theory, import enabled), Lib/Integers ext
-(add_carry/sub_overflow/negative/shr_carry/shrx/mods_divs/pow2/translate_cmpu;
-Values' I32.mulhs/mulhu gap-fill absorbed), Common/Switch, Common/Unityping,
-Lib/UnionFind (well-founded find/compress).
+The tree now contains more than 200,000 Lean lines and 4,800 named
+theorem/lemma/remark declarations.  The forbidden-declaration scan remains
+empty on the current checkpoint set.  The frontend proof modules
+(`SimplExprproof`, `SimplLocalsproof`, `Cshmgenproof`) are at EOF and imported
+via `LCC.lean`, and `LCC.Driver.Compiler` now includes:
+`transf_c_program_match`, `transf_c_program_correct`, and
+`separate_transf_c_program_correct`.
+This checkpoint is package-and-commit ready.
 
-**WAVE 5 IN FLIGHT** (agents launched 2026-07-29; 3/5 landed):
-1. Common/Linking.lean — common/Linking.v (936 l), deps all green. UNBLOCKS
-   Globalenvs. First agent died on API output-token limit (~03:15, nothing
-   written); RELAUNCHED with incremental-write instructions.
-2. LCC/Lib/BoolEqual.lean + LCC/Lib/Decidableplus.lean — DONE, green,
-   committed `af7063d` (docs/progress/BoolEqualDecidableplus.md).
-3. Backend/Registers.lean — DONE, green, committed `2c6561c`
-   (docs/progress/Registers.md; Regset dropped, TODO(fset)).
-4. Backend/Kildall.lean — backend/Kildall.v (1645 l), dataflow framework;
-   deps (Coqlib/Iteration/Maps/Lattice) all ported. **STILL RUNNING.**
-5. Lib/Builtins0/1 + Common/Builtins — DONE, green, committed `cb12edd`
-   (docs/progress/Builtins.md; zero TODOs).
+Completed and imported:
 
-Wave 6 (launch when Linking lands): **Globalenvs.v** (needs Linking, Memory,
-Values, AST + Archi stub — keep using the stub in AST.lean for now; a proper
-LCC/Archi.lean from x86_64/Archi.v is queued for a quiet integration moment).
-Wave 7: **Events.v** (needs Globalenvs, Builtins, Intv fragment in
-Memory.lean). Wave 8: **Smallstep.v** (port star/plus/forward/backward
-simulation diagrams EXACTLY). Wave 9: **Behaviors.v** + **Determinism.v**.
+- the common semantic foundation (memory, global environments, events,
+  linking, small-step simulations, behaviors, determinism, separation);
+- all executable backend IRs and passes from Cminor/CminorSel through x86 Asm;
+- the backend correctness chain through RTLgen, optimization, allocation,
+  linearization/stacking, and Mach-to-Asm generation;
+- the x86 smart-constructor stack and its proof modules;
+- frontend C types/operators/syntax, Csem/Cstrategy/Cexec, Clight/Csharpminor,
+  initializers, SimplExpr/SimplLocals/Cshmgen/Cminorgen, Ctyping, and the
+  completed Cminorgen proof;
+- `Driver.Compiler` executable whole-program pipeline plus generic optional
+  pass/link/simulation infrastructure.
 
-Wave 10+: IR definitions: backend/Cminor.v, CminorSel.v, RTL.v,
-x86/Op.v (+ proper LCC/Archi.lean replacing the stub in AST.lean),
-x86/Machregs.v.
+Current frontier:
 
-Wave 11–12 (proof-of-concept pass, serial attention likely): RTLgen —
-backend/RTLgen.v + RTLgenspec.v + RTLgenproof.v, with cfrontend/Cminorgen
-alternative. Requires Smallstep + Globalenvs + Memory done.
+1. No active proof-module frontier remains.
+2. Pre-experiment hardening: final aggregate/hygiene checks and commit packaging.
 
-Then (reassess wave sizing after the PoC): remaining backend passes
-(Tailcall, Inlining, Renumber, Constprop, CSE, Deadcode, Unusedglob,
-Allocation★, Tunneling, Linearize, CleanupLabels, Debugvar, Stacking★,
-Asmgen★ — ★ = known-hard), each = syntax file + proof file. Frontend:
-Ctypes, Cop, Csyntax, Csem, Cstrategy★, Clight, SimplExpr, SimplLocals,
-Cshmgen, Csharpminor, Cminorgen. x86 Asm.v + Asmgenproof. driver/Compiler.v
-composition = the end-goal theorem. Ongoing debt: discharge Flocq axioms
-(if any get introduced), MenhirLib/parser, extraction-analogue driver.
+Exact next integration sequence:
+
+1. rerun full aggregate checks on this committed checkpoint;
+2. run the final hygiene sweep (`git diff --check`, `sorry/axiom/unsafe` scan);
+3. add and commit this checkpoint; then push to the configured remote branch for experimentation.
 
 ## Gotchas (accumulated)
 

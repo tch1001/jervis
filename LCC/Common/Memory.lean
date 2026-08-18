@@ -6,10 +6,8 @@
   `free`, ...) and their properties up to (but not including) the
   injection/extension sections.
 
-  Also contains, pending a proper home:
-  - `ZMap` (total maps over `Int` keys) from lib/Maps.v — TODO(maps);
-  - a minimal fragment of lib/Intv.v — TODO(intv);
-  - `Permission`/`PermKind`/`perm_order` from common/Memtype.v.
+  Also contains `Permission`/`PermKind`/`perm_order` from common/Memtype.v,
+  pending a proper home.
 
   Conventions:
   - Coq `Z` → Lean `Int`; Coq `nat` → Lean `Nat`; `block` → `LCC.Block`.
@@ -22,134 +20,9 @@
     LCC/Common/Values.lean `POfs`).
 -/
 import LCC.Common.Memdata
+import LCC.Lib.Intv
 
 namespace LCC
-
-/-! ## `ZIndexed` and `ZMap` (lib/Maps.v)
-
-  CompCert's `ZMap` is a total map keyed by `Z`, obtained by injecting
-  `Z` into `positive` (`ZIndexed.index`) and reusing `PMap`.
-  TODO(maps): move `ZIndexed`/`ZMap` to LCC/Lib/Maps.lean. -/
-
-namespace ZIndexed
-
-/-- `ZIndexed.t := Z`. -/
-abbrev t := Int
-
-/-- Helper: `Pos.ofNat` denotes correctly on strictly positive naturals
-    (not in Positive.lean yet; used only for `index_inj`). -/
-theorem toNat_ofNat_succ (n : Nat) : (Pos.ofNat (n + 1)).toNat = n + 1 := by
-  induction n with
-  | zero => rfl
-  | succ m ih =>
-    show (Pos.succ (Pos.ofNat (m + 1))).toNat = m + 2
-    rw [Pos.toNat_succ, ih]
-
-/-- Helper: injectivity of `Pos.ofNat` on strictly positive naturals. -/
-theorem ofNat_succ_inj (n m : Nat) (h : Pos.ofNat (n + 1) = Pos.ofNat (m + 1)) :
-    n = m := by
-  have := congrArg Pos.toNat h
-  rw [toNat_ofNat_succ, toNat_ofNat_succ] at this
-  omega
-
-/-- `ZIndexed.index`: the standard injection of `Z` into `positive`
-    (`0 ↦ xH`, `+n ↦ xO n`, `-n ↦ xI n`). -/
-def index : Int → Pos
-  | .ofNat 0 => .xH
-  | .ofNat (n + 1) => .xO (Pos.ofNat (n + 1))
-  | .negSucc n => .xI (Pos.ofNat (n + 1))
-
-/-- `ZIndexed.index_inj`. -/
-theorem index_inj (x y : Int) : index x = index y → x = y :=
-  match x, y with
-  | .ofNat 0, .ofNat 0 => fun _ => rfl
-  | .ofNat 0, .ofNat (_ + 1) => fun h => absurd h (by simp [index])
-  | .ofNat 0, .negSucc _ => fun h => absurd h (by simp [index])
-  | .ofNat (_ + 1), .ofNat 0 => fun h => absurd h (by simp [index])
-  | .ofNat (n + 1), .ofNat (m + 1) => fun h => by
-    simp only [index, Pos.xO.injEq] at h
-    rw [ofNat_succ_inj n m h]
-  | .ofNat (_ + 1), .negSucc _ => fun h => absurd h (by simp [index])
-  | .negSucc _, .ofNat 0 => fun h => absurd h (by simp [index])
-  | .negSucc _, .ofNat (_ + 1) => fun h => absurd h (by simp [index])
-  | .negSucc n, .negSucc m => fun h => by
-    simp only [index, Pos.xI.injEq] at h
-    rw [ofNat_succ_inj n m h]
-
-end ZIndexed
-
-/-! ### `ZMap`: total maps over `Z` keys (lib/Maps.v `Module ZMap`),
-    implemented as `PMap` through the injection `ZIndexed.index`.
-    TODO(maps): move to LCC/Lib/Maps.lean. -/
-
-namespace ZMap
-
-universe u
-
-variable {A : Type u}
-
-/-- `ZMap.elt`. -/
-abbrev elt := Int
-
-/-- `ZMap.t`. -/
-abbrev t (A : Type u) : Type u := PMap.t A
-
-/-- `ZMap.init`. -/
-def init (x : A) : t A := PMap.init x
-
-/-- `ZMap.get`. -/
-def get (i : Int) (m : t A) : A := PMap.get (ZIndexed.index i) m
-
-/-- `ZMap.set`. -/
-def set (i : Int) (x : A) (m : t A) : t A := PMap.set (ZIndexed.index i) x m
-
-/-- `ZMap.gi`. -/
-@[simp] theorem gi (i : Int) (x : A) : get i (init x) = x := rfl
-
-/-- `ZMap.gss`. -/
-theorem gss (i : Int) (x : A) (m : t A) : get i (set i x m) = x :=
-  PMap.gss _ _ _
-
-/-- `ZMap.gso`. -/
-theorem gso (i j : Int) (x : A) (m : t A) (h : i ≠ j) :
-    get i (set j x m) = get i m :=
-  PMap.gso _ _ _ _ (fun hc => h (ZIndexed.index_inj i j hc))
-
-/-- `ZMap.gsspec`. -/
-theorem gsspec (i j : Int) (x : A) (m : t A) :
-    get i (set j x m) = if i = j then x else get i m := by
-  by_cases e : i = j
-  · subst e; simp [gss]
-  · simp [e, gso i j x m e]
-
-/-- `ZMap.set2` (cf. `PMap.set2`). -/
-theorem set2 (i : Int) (x y : A) (m : t A) :
-    set i y (set i x m) = set i y m :=
-  PMap.set2 _ _ _ _
-
-end ZMap
-
-/-! ## Intervals (lib/Intv.v, minimal fragment)
-
-  Memory.v states a few lemmas in terms of `Intv.disjoint`.
-  TODO(intv): port lib/Intv.v in full to LCC/Lib/Intv.lean. -/
-
-namespace Intv
-
-/-- `Intv.In`: membership in a half-open interval `[fst i, snd i)`. -/
-def In (x : Int) (i : Int × Int) : Prop := i.1 ≤ x ∧ x < i.2
-
-/-- `Intv.disjoint`. -/
-def disjoint (i j : Int × Int) : Prop := ∀ x, In x i → ¬ In x j
-
-/-- `Intv.disjoint_range`. -/
-theorem disjoint_range (i j : Int × Int) (h : i.2 ≤ j.1 ∨ j.2 ≤ i.1) :
-    disjoint i j := by
-  intro x h1 h2
-  unfold In at h1 h2
-  omega
-
-end Intv
 
 /-! ## Permissions (common/Memtype.v)
 
@@ -2612,6 +2485,3096 @@ theorem loadbytes_drop (b' : Block) (ofs n : Int)
     rw [if_neg hr, if_neg hnr]
 
 end DROP
+
+/-! ## Invariance outside a region -/
+
+/-- `Memory.Mem.unchanged_on`: permissions and readable contents at points
+    selected by `P` are unchanged; allocation of fresh blocks is allowed. -/
+structure unchanged_on (P : Block → Int → Prop) (mBefore mAfter : Mem) : Prop where
+  unchanged_on_nextblock : Pos.le mBefore.nextblock mAfter.nextblock
+  unchanged_on_perm : ∀ b ofs k p,
+    P b ofs → valid_block mBefore b →
+    (perm mBefore b ofs k p ↔ perm mAfter b ofs k p)
+  unchanged_on_contents : ∀ b ofs,
+    P b ofs → perm mBefore b ofs .Cur .Readable →
+    ZMap.get ofs (PMap.get b mAfter.mem_contents) =
+      ZMap.get ofs (PMap.get b mBefore.mem_contents)
+
+theorem unchanged_on_refl (P : Block → Int → Prop) (m : Mem) :
+    unchanged_on P m m := by
+  constructor
+  · exact Pos.le_refl _
+  · intros; rfl
+  · intros; rfl
+
+theorem valid_block_unchanged_on {P : Block → Int → Prop}
+    {m m' : Mem} {b : Block} (h : unchanged_on P m m')
+    (hv : valid_block m b) : valid_block m' b := by
+  unfold valid_block at hv ⊢
+  exact Pos.lt_le_trans hv h.unchanged_on_nextblock
+
+theorem perm_unchanged_on {P : Block → Int → Prop}
+    {m m' : Mem} {b : Block} {ofs : Int} {k : PermKind} {p : Permission}
+    (h : unchanged_on P m m') (hp : P b ofs)
+    (hperm : perm m b ofs k p) : perm m' b ofs k p := by
+  exact (h.unchanged_on_perm b ofs k p hp
+    (perm_valid_block m b ofs k p hperm)).mp hperm
+
+theorem perm_unchanged_on_2 {P : Block → Int → Prop}
+    {m m' : Mem} {b : Block} {ofs : Int} {k : PermKind} {p : Permission}
+    (h : unchanged_on P m m') (hp : P b ofs) (hv : valid_block m b)
+    (hperm : perm m' b ofs k p) : perm m b ofs k p :=
+  (h.unchanged_on_perm b ofs k p hp hv).mpr hperm
+
+theorem unchanged_on_trans {P : Block → Int → Prop}
+    {m₁ m₂ m₃ : Mem} (h₁₂ : unchanged_on P m₁ m₂)
+    (h₂₃ : unchanged_on P m₂ m₃) : unchanged_on P m₁ m₃ := by
+  constructor
+  · exact Pos.le_trans h₁₂.unchanged_on_nextblock h₂₃.unchanged_on_nextblock
+  · intro b ofs k p hp hv
+    exact (h₁₂.unchanged_on_perm b ofs k p hp hv).trans
+      (h₂₃.unchanged_on_perm b ofs k p hp
+        (valid_block_unchanged_on h₁₂ hv))
+  · intro b ofs hp hread
+    calc
+      ZMap.get ofs (PMap.get b m₃.mem_contents) =
+          ZMap.get ofs (PMap.get b m₂.mem_contents) :=
+        h₂₃.unchanged_on_contents b ofs hp
+          (perm_unchanged_on h₁₂ hp hread)
+      _ = ZMap.get ofs (PMap.get b m₁.mem_contents) :=
+        h₁₂.unchanged_on_contents b ofs hp hread
+
+/-! ## Memory extensions -/
+
+/-- Generic injection of memory permissions and readable contents.  This is
+    `Memory.Mem.mem_inj`, included here because `extends` is its identity-map
+    specialization. -/
+structure mem_inj (f : Val.Meminj) (m₁ m₂ : Mem) : Prop where
+  mi_perm : ∀ b₁ b₂ delta ofs k p,
+    f b₁ = some (b₂, delta) → perm m₁ b₁ ofs k p →
+    perm m₂ b₂ (ofs + delta) k p
+  mi_align : ∀ b₁ b₂ delta ofs sz p,
+    f b₁ = some (b₂, delta) → sz > 0 →
+    range_perm m₁ b₁ ofs (ofs + sz) .Max p →
+    min_safe_alignment sz ∣ delta
+  mi_memval : ∀ b₁ ofs b₂ delta,
+    f b₁ = some (b₂, delta) → perm m₁ b₁ ofs .Cur .Readable →
+    memval_inject f
+      (ZMap.get ofs (PMap.get b₁ m₁.mem_contents))
+      (ZMap.get (ofs + delta) (PMap.get b₂ m₂.mem_contents))
+
+/-- `Memory.Mem.extends`: same blocks, permissions at least as permissive,
+    readable cells more defined, and newly-valid permissions only outside the
+    source block bounds. -/
+structure «extends» (m₁ m₂ : Mem) : Prop where
+  mext_next : m₁.nextblock = m₂.nextblock
+  mext_inj : mem_inj inject_id m₁ m₂
+  mext_perm_inv : ∀ b ofs k p,
+    perm m₂ b ofs k p →
+    perm m₁ b ofs k p ∨ ¬ perm m₁ b ofs .Max .Nonempty
+
+theorem extends_refl (m : Mem) : «extends» m m := by
+  constructor
+  · rfl
+  · constructor
+    · intro b₁ b₂ delta ofs k p hf hp
+      simp [inject_id] at hf
+      obtain ⟨rfl, rfl⟩ := hf
+      simpa using hp
+    · intro b₁ b₂ delta ofs sz p hf _ _
+      simp [inject_id] at hf
+      obtain ⟨rfl, rfl⟩ := hf
+      exact ⟨0, by simp⟩
+    · intro b₁ ofs b₂ delta hf hp
+      simp [inject_id] at hf
+      obtain ⟨rfl, rfl⟩ := hf
+      simpa [memval_lessdef] using
+        memval_lessdef_refl (ZMap.get ofs (PMap.get b₁ m.mem_contents))
+  · intro b ofs k p hp
+    exact Or.inl hp
+
+theorem valid_block_extends {m₁ m₂ : Mem} (h : «extends» m₁ m₂)
+    (b : Block) : valid_block m₁ b ↔ valid_block m₂ b := by
+  unfold valid_block
+  rw [h.mext_next]
+
+theorem perm_extends {m₁ m₂ : Mem} (h : «extends» m₁ m₂)
+    {b : Block} {ofs : Int} {k : PermKind} {p : Permission}
+    (hp : perm m₁ b ofs k p) : perm m₂ b ofs k p := by
+  have := h.mext_inj.mi_perm b b 0 ofs k p (by simp [inject_id]) hp
+  simpa using this
+
+theorem perm_extends_inv {m₁ m₂ : Mem} (h : «extends» m₁ m₂)
+    {b : Block} {ofs : Int} {k : PermKind} {p : Permission}
+    (hp : perm m₂ b ofs k p) :
+    perm m₁ b ofs k p ∨ ¬ perm m₁ b ofs .Max .Nonempty :=
+  h.mext_perm_inv b ofs k p hp
+
+theorem valid_access_extends {m₁ m₂ : Mem} (h : «extends» m₁ m₂)
+    {chunk : MemoryChunk} {b : Block} {ofs : Int} {p : Permission}
+    (ha : valid_access m₁ chunk b ofs p) : valid_access m₂ chunk b ofs p := by
+  exact ⟨fun ofs' hr => perm_extends h (ha.1 ofs' hr), ha.2⟩
+
+/-! ## Memory injections -/
+
+/-- Distinct source blocks do not overlap after applying an injection. -/
+def meminj_no_overlap (f : Val.Meminj) (m : Mem) : Prop :=
+  ∀ b₁ b₁' delta₁ b₂ b₂' delta₂ ofs₁ ofs₂,
+    b₁ ≠ b₂ →
+    f b₁ = some (b₁', delta₁) →
+    f b₂ = some (b₂', delta₂) →
+    perm m b₁ ofs₁ .Max .Nonempty →
+    perm m b₂ ofs₂ .Max .Nonempty →
+    b₁' ≠ b₂' ∨ ofs₁ + delta₁ ≠ ofs₂ + delta₂
+
+/-- `Memory.Mem.inject`: a complete memory injection, including allocation,
+    non-overlap, representability, and inverse-permission invariants. -/
+structure inject (f : Val.Meminj) (m₁ m₂ : Mem) : Prop where
+  mi_inj : mem_inj f m₁ m₂
+  mi_freeblocks : ∀ b, ¬ valid_block m₁ b → f b = none
+  mi_mappedblocks : ∀ b b' delta,
+    f b = some (b', delta) → valid_block m₂ b'
+  mi_no_overlap : meminj_no_overlap f m₁
+  mi_representable : ∀ b b' delta ofs,
+    f b = some (b', delta) →
+    (perm m₁ b (POfs.unsigned ofs) .Max .Nonempty ∨
+      perm m₁ b (POfs.unsigned ofs - 1) .Max .Nonempty) →
+    delta ≥ 0 ∧ 0 ≤ POfs.unsigned ofs + delta ∧
+      POfs.unsigned ofs + delta ≤ POfs.max_unsigned
+  mi_perm_inv : ∀ b₁ ofs b₂ delta k p,
+    f b₁ = some (b₂, delta) →
+    perm m₂ b₂ (ofs + delta) k p →
+    perm m₁ b₁ ofs k p ∨ ¬ perm m₁ b₁ ofs .Max .Nonempty
+
+theorem valid_block_inject_1 {f : Val.Meminj} {m₁ m₂ : Mem}
+    {b₁ b₂ : Block} {delta : Int} (hf : f b₁ = some (b₂, delta))
+    (hi : inject f m₁ m₂) : valid_block m₁ b₁ := by
+  exact Classical.byContradiction fun hn => by
+    rw [hi.mi_freeblocks b₁ hn] at hf
+    contradiction
+
+theorem valid_block_inject_2 {f : Val.Meminj} {m₁ m₂ : Mem}
+    {b₁ b₂ : Block} {delta : Int} (hf : f b₁ = some (b₂, delta))
+    (hi : inject f m₁ m₂) : valid_block m₂ b₂ :=
+  hi.mi_mappedblocks b₁ b₂ delta hf
+
+theorem perm_inject {f : Val.Meminj} {m₁ m₂ : Mem}
+    {b₁ b₂ : Block} {delta ofs : Int} {k : PermKind} {p : Permission}
+    (hf : f b₁ = some (b₂, delta)) (hi : inject f m₁ m₂)
+    (hp : perm m₁ b₁ ofs k p) : perm m₂ b₂ (ofs + delta) k p :=
+  hi.mi_inj.mi_perm b₁ b₂ delta ofs k p hf hp
+
+theorem perm_inject_inv {f : Val.Meminj} {m₁ m₂ : Mem}
+    {b₁ b₂ : Block} {delta ofs : Int} {k : PermKind} {p : Permission}
+    (hi : inject f m₁ m₂) (hf : f b₁ = some (b₂, delta))
+    (hp : perm m₂ b₂ (ofs + delta) k p) :
+    perm m₁ b₁ ofs k p ∨ ¬ perm m₁ b₁ ofs .Max .Nonempty :=
+  hi.mi_perm_inv b₁ ofs b₂ delta k p hf hp
+
+theorem range_perm_inject {f : Val.Meminj} {m₁ m₂ : Mem}
+    {b₁ b₂ : Block} {delta lo hi : Int} {k : PermKind} {p : Permission}
+    (hf : f b₁ = some (b₂, delta)) (hinj : inject f m₁ m₂)
+    (hr : range_perm m₁ b₁ lo hi k p) :
+    range_perm m₂ b₂ (lo + delta) (hi + delta) k p := by
+  intro ofs hofs
+  have hs := hr (ofs - delta) (by omega)
+  have hp := perm_inject hf hinj hs
+  have heq : ofs - delta + delta = ofs := by omega
+  rwa [heq] at hp
+
+theorem valid_access_inject {f : Val.Meminj} {m₁ m₂ : Mem}
+    {chunk : MemoryChunk} {b₁ b₂ : Block} {ofs delta : Int} {p : Permission}
+    (hf : f b₁ = some (b₂, delta)) (hinj : inject f m₁ m₂)
+    (ha : valid_access m₁ chunk b₁ ofs p) :
+    valid_access m₂ chunk b₂ (ofs + delta) p := by
+  refine ⟨?_, ?_⟩
+  · intro ofs' hofs
+    have hp := perm_inject hf hinj (ha.1 (ofs' - delta) (by omega))
+    have heq : ofs' - delta + delta = ofs' := by omega
+    rwa [heq] at hp
+  · obtain ⟨q, hq⟩ :=
+      min_safe_alignment_sound (size_chunk chunk) chunk (by omega)
+    obtain ⟨r, hr⟩ := hinj.mi_inj.mi_align b₁ b₂ delta ofs
+      (size_chunk chunk) p hf (size_chunk_pos chunk)
+      (fun ofs' hofs => perm_max m₁ b₁ ofs' .Cur p (ha.1 ofs' hofs))
+    obtain ⟨c, hc⟩ := ha.2
+    refine ⟨c + q * r, ?_⟩
+    rw [hc, hr, hq, Int.mul_add, Int.mul_assoc]
+
+theorem valid_pointer_inject {f : Val.Meminj} {m₁ m₂ : Mem}
+    {b₁ b₂ : Block} {ofs delta : Int}
+    (hf : f b₁ = some (b₂, delta)) (hinj : inject f m₁ m₂)
+    (hp : valid_pointer m₁ b₁ ofs = true) :
+    valid_pointer m₂ b₂ (ofs + delta) = true := by
+  rw [valid_pointer_valid_access] at hp ⊢
+  exact valid_access_inject hf hinj hp
+
+theorem weak_valid_pointer_inject {f : Val.Meminj} {m₁ m₂ : Mem}
+    {b₁ b₂ : Block} {ofs delta : Int}
+    (hf : f b₁ = some (b₂, delta)) (hinj : inject f m₁ m₂)
+    (hp : weak_valid_pointer m₁ b₁ ofs = true) :
+    weak_valid_pointer m₂ b₂ (ofs + delta) = true := by
+  rw [weak_valid_pointer_spec] at hp ⊢
+  rcases hp with hp | hp
+  · exact Or.inl (valid_pointer_inject hf hinj hp)
+  · right
+    have hv := valid_pointer_inject hf hinj hp
+    have heq : ofs - 1 + delta = ofs + delta - 1 := by omega
+    rwa [heq] at hv
+
+theorem inject_no_overlap {f : Val.Meminj} {m₁ m₂ : Mem}
+    {b₁ b₂ b₁' b₂' : Block} {delta₁ delta₂ ofs₁ ofs₂ : Int}
+    (hinj : inject f m₁ m₂) (hne : b₁ ≠ b₂)
+    (hf₁ : f b₁ = some (b₁', delta₁))
+    (hf₂ : f b₂ = some (b₂', delta₂))
+    (hp₁ : perm m₁ b₁ ofs₁ .Max .Nonempty)
+    (hp₂ : perm m₁ b₂ ofs₂ .Max .Nonempty) :
+    b₁' ≠ b₂' ∨ ofs₁ + delta₁ ≠ ofs₂ + delta₂ :=
+  hinj.mi_no_overlap b₁ b₁' delta₁ b₂ b₂' delta₂ ofs₁ ofs₂
+    hne hf₁ hf₂ hp₁ hp₂
+
+private theorem getN_inject {f : Val.Meminj} {m₁ m₂ : Mem}
+    {b₁ b₂ : Block} {delta : Int} (hinj : mem_inj f m₁ m₂)
+    (hf : f b₁ = some (b₂, delta)) (n : Nat) (ofs : Int)
+    (hr : range_perm m₁ b₁ ofs (ofs + n) .Cur .Readable) :
+    ListForall2 (memval_inject f)
+      (getN n ofs (PMap.get b₁ m₁.mem_contents))
+      (getN n (ofs + delta) (PMap.get b₂ m₂.mem_contents)) := by
+  induction n generalizing ofs with
+  | zero => exact .nil
+  | succ n ih =>
+    simp only [getN]
+    constructor
+    · exact hinj.mi_memval b₁ ofs b₂ delta hf (hr ofs (by omega))
+    · have heq : ofs + delta + 1 = ofs + 1 + delta := by omega
+      rw [heq]
+      apply ih (ofs + 1)
+      intro ofs' hofs
+      apply hr ofs'
+      omega
+
+theorem load_inject {f : Val.Meminj} {m₁ m₂ : Mem}
+    {chunk : MemoryChunk} {b₁ b₂ : Block} {ofs delta : Int} {v₁ : Val}
+    (hinj : inject f m₁ m₂) (hload : load chunk m₁ b₁ ofs = some v₁)
+    (hf : f b₁ = some (b₂, delta)) :
+    ∃ v₂, load chunk m₂ b₂ (ofs + delta) = some v₂ ∧ Val.inject f v₁ v₂ := by
+  have hva₁ := load_valid_access m₁ chunk b₁ ofs v₁ hload
+  have hva₂ := valid_access_inject hf hinj hva₁
+  let bytes₂ := getN (size_chunk_nat chunk) (ofs + delta)
+    (PMap.get b₂ m₂.mem_contents)
+  refine ⟨decode_val chunk bytes₂, ?_, ?_⟩
+  · unfold load
+    rw [if_pos hva₂]
+  · have hv₁ := load_result chunk m₁ b₁ ofs v₁ hload
+    rw [hv₁]
+    apply decode_val_inject
+    apply getN_inject hinj.mi_inj hf
+    intro ofs' hofs
+    apply hva₁.1 ofs'
+    rw [size_chunk_conv]
+    exact hofs
+
+theorem loadbytes_inject {f : Val.Meminj} {m₁ m₂ : Mem}
+    {b₁ b₂ : Block} {ofs len delta : Int} {bytes₁ : List Memval}
+    (hinj : inject f m₁ m₂)
+    (hload : loadbytes m₁ b₁ ofs len = some bytes₁)
+    (hf : f b₁ = some (b₂, delta)) :
+    ∃ bytes₂, loadbytes m₂ b₂ (ofs + delta) len = some bytes₂ ∧
+      ListForall2 (memval_inject f) bytes₁ bytes₂ := by
+  have hr₁ := loadbytes_range_perm m₁ b₁ ofs len bytes₁ hload
+  have hr₂ := range_perm_inject hf hinj hr₁
+  let bytes₂ := getN len.toNat (ofs + delta) (PMap.get b₂ m₂.mem_contents)
+  refine ⟨bytes₂, ?_, ?_⟩
+  · unfold loadbytes
+    have heq : ofs + delta + len = ofs + len + delta := by omega
+    rw [if_pos (heq ▸ hr₂)]
+  · unfold loadbytes at hload
+    rw [if_pos hr₁] at hload
+    cases hload
+    apply getN_inject hinj.mi_inj hf
+    intro ofs' hofs
+    by_cases hn : 0 ≤ len
+    · rw [Int.toNat_of_nonneg hn] at hofs
+      exact hr₁ ofs' hofs
+    · omega
+
+theorem store_unchanged_on (P : Block → Int → Prop)
+    {chunk : MemoryChunk} {m m' : Mem} {b : Block} {ofs : Int} {v : Val}
+    (hstore : store chunk m b ofs v = some m')
+    (hout : ∀ i, ofs ≤ i → i < ofs + size_chunk chunk → ¬ P b i) :
+    unchanged_on P m m' := by
+  constructor
+  · rw [Mem.nextblock_store chunk m b ofs v m' hstore]
+    exact Pos.le_refl _
+  · intro b' ofs' k p _ _
+    constructor
+    · exact Mem.perm_store_1 chunk m b ofs v m' hstore b' ofs' k p
+    · exact Mem.perm_store_2 chunk m b ofs v m' hstore b' ofs' k p
+  · intro b' ofs' hp _
+    rw [Mem.store_mem_contents chunk m b ofs v m' hstore, PMap.gsspec]
+    by_cases hb : b' = b
+    · simp only [if_pos hb]
+      subst b'
+      apply setN_outside
+      rw [encode_val_length, ← size_chunk_conv]
+      by_cases hlt : ofs' < ofs
+      · exact Or.inl hlt
+      · right
+        exact Classical.byContradiction fun hr =>
+          hout ofs' (by omega) (by omega) hp
+    · simp only [if_neg hb]
+
+theorem storev_unchanged_on (P : Block → Int → Prop)
+    {chunk : MemoryChunk} {m m' : Mem} {b : Block} {ofs : Ptrofs} {v : Val}
+    (hstore : storev chunk m (.Vptr b ofs) v = some m')
+    (hout : ∀ i, POfs.unsigned ofs ≤ i →
+      i < POfs.unsigned ofs + size_chunk chunk → ¬ P b i) :
+    unchanged_on P m m' := by
+  change (if POfs.unsigned ofs + size_chunk chunk ≤ I64.modulus
+    then store chunk m b (POfs.unsigned ofs) v else none) = some m' at hstore
+  by_cases hc : POfs.unsigned ofs + size_chunk chunk ≤ I64.modulus
+  · rw [if_pos hc] at hstore
+    exact store_unchanged_on P hstore hout
+  · rw [if_neg hc] at hstore
+    contradiction
+
+/-! ### Stores and memory injections -/
+
+theorem setN_inject (access : Int → Prop) (delta : Int) (f : Val.Meminj)
+    {vl₁ vl₂ : List Memval} (hvl : ListForall2 (memval_inject f) vl₁ vl₂)
+    (p : Int) (c₁ c₂ : ZMap.t Memval)
+    (hc : ∀ q, access q →
+      memval_inject f (ZMap.get q c₁) (ZMap.get (q + delta) c₂)) :
+    ∀ q, access q →
+      memval_inject f (ZMap.get q (setN vl₁ p c₁))
+        (ZMap.get (q + delta) (setN vl₂ (p + delta) c₂)) := by
+  induction hvl generalizing p c₁ c₂ with
+  | nil => exact hc
+  | cons hv _ ih =>
+    intro q hq
+    simp only [setN]
+    have heq : p + delta + 1 = p + 1 + delta := by omega
+    rw [heq]
+    apply ih (p + 1) (ZMap.set p _ c₁) (ZMap.set (p + delta) _ c₂)
+    intro r hr
+    rw [ZMap.gsspec, ZMap.gsspec]
+    by_cases e : r = p
+    · subst r
+      simp [hv]
+    · have e' : r + delta ≠ p + delta := by omega
+      simp [e, e', hc r hr]
+    exact hq
+
+private theorem valid_access_mem_inj {f : Val.Meminj} {m₁ m₂ : Mem}
+    {chunk : MemoryChunk} {b₁ b₂ : Block} {ofs delta : Int} {p : Permission}
+    (hi : mem_inj f m₁ m₂) (hf : f b₁ = some (b₂, delta))
+    (ha : valid_access m₁ chunk b₁ ofs p) :
+    valid_access m₂ chunk b₂ (ofs + delta) p := by
+  refine ⟨?_, ?_⟩
+  · intro q hq
+    have hp := hi.mi_perm b₁ b₂ delta (q - delta) .Cur p hf
+      (ha.1 (q - delta) (by omega))
+    have : q - delta + delta = q := by omega
+    rwa [this] at hp
+  · obtain ⟨q, hq⟩ := min_safe_alignment_sound (size_chunk chunk) chunk (by omega)
+    obtain ⟨r, hr⟩ := hi.mi_align b₁ b₂ delta ofs (size_chunk chunk) p hf
+      (size_chunk_pos chunk)
+      (fun q hq => perm_max m₁ b₁ q .Cur p (ha.1 q hq))
+    obtain ⟨c, hc⟩ := ha.2
+    refine ⟨c + q * r, ?_⟩
+    rw [hc, hr, hq, Int.mul_add, Int.mul_assoc]
+
+private theorem store_mapped_mem_inj {f : Val.Meminj} {chunk : MemoryChunk}
+    {m₁ n₁ m₂ : Mem} {b₁ b₂ : Block} {ofs delta : Int} {v₁ v₂ : Val}
+    (hi : mem_inj f m₁ m₂) (hs₁ : store chunk m₁ b₁ ofs v₁ = some n₁)
+    (hno : meminj_no_overlap f m₁) (hf : f b₁ = some (b₂, delta))
+    (hv : Val.inject f v₁ v₂) :
+    ∃ n₂, store chunk m₂ b₂ (ofs + delta) v₂ = some n₂ ∧ mem_inj f n₁ n₂ := by
+  have hva₁ := store_valid_access_3 chunk m₁ b₁ ofs v₁ n₁ hs₁
+  obtain ⟨n₂, hs₂⟩ := valid_access_store m₂ chunk b₂ (ofs + delta) v₂
+    (valid_access_mem_inj hi hf hva₁)
+  refine ⟨n₂, hs₂, ?_⟩
+  constructor
+  · intro a₁ a₂ d q k p hfa hp
+    exact perm_store_1 chunk m₂ b₂ (ofs + delta) v₂ n₂ hs₂ a₂ (q + d) k p
+      (hi.mi_perm a₁ a₂ d q k p hfa
+        (perm_store_2 chunk m₁ b₁ ofs v₁ n₁ hs₁ a₁ q k p hp))
+  · intro a₁ a₂ d q sz p hfa hsz hrange
+    apply hi.mi_align a₁ a₂ d q sz p hfa hsz
+    intro q' hq'
+    exact perm_store_2 chunk m₁ b₁ ofs v₁ n₁ hs₁ a₁ q' .Max p
+      (hrange q' hq')
+  · intro a₁ q a₂ d hfa hp
+    have hpold := perm_store_2 chunk m₁ b₁ ofs v₁ n₁ hs₁
+      a₁ q .Cur .Readable hp
+    rw [store_mem_contents chunk m₁ b₁ ofs v₁ n₁ hs₁,
+      store_mem_contents chunk m₂ b₂ (ofs + delta) v₂ n₂ hs₂,
+      PMap.gsspec, PMap.gsspec]
+    by_cases e₁ : a₁ = b₁
+    · subst a₁
+      have hm := hfa
+      rw [hf] at hm
+      cases hm
+      simp only [if_true]
+      apply setN_inject (fun x => perm m₁ b₁ x .Cur .Readable) delta f
+        (encode_val_inject f v₁ v₂ chunk hv) ofs _ _
+      intro x hx
+      exact hi.mi_memval b₁ x b₂ delta hf hx
+      exact hpold
+    · simp only [if_neg e₁]
+      by_cases e₂ : a₂ = b₂
+      · subst a₂
+        simp only [if_true]
+        rw [setN_outside]
+        · exact hi.mi_memval a₁ q b₂ d hfa hpold
+        · rw [encode_val_length, ← size_chunk_conv]
+          by_cases hleft : q + d < ofs + delta
+          · exact Or.inl hleft
+          · right
+            exact Classical.byContradiction fun hright => by
+              have hwrite : perm m₁ b₁ (q + d - delta) .Max .Nonempty := by
+                apply perm_implies m₁ b₁ (q + d - delta) .Max .Writable .Nonempty
+                · apply perm_cur_max
+                  apply hva₁.1
+                  omega
+                · exact .perm_any_N _
+              have hread : perm m₁ a₁ q .Max .Nonempty :=
+                perm_implies m₁ a₁ q .Max .Readable .Nonempty
+                  (perm_cur_max m₁ a₁ q .Readable hpold) (.perm_any_N _)
+              rcases hno a₁ b₂ d b₁ b₂ delta q (q + d - delta)
+                e₁ hfa hf hread hwrite with hb | ho
+              · exact hb rfl
+              · exact ho (by omega)
+      · simp only [if_neg e₂]
+        exact hi.mi_memval a₁ q a₂ d hfa hpold
+
+theorem store_mapped_inject {f : Val.Meminj} {chunk : MemoryChunk}
+    {m₁ n₁ m₂ : Mem} {b₁ b₂ : Block} {ofs delta : Int} {v₁ v₂ : Val}
+    (hinj : inject f m₁ m₂) (hs₁ : store chunk m₁ b₁ ofs v₁ = some n₁)
+    (hf : f b₁ = some (b₂, delta)) (hv : Val.inject f v₁ v₂) :
+    ∃ n₂, store chunk m₂ b₂ (ofs + delta) v₂ = some n₂ ∧ inject f n₁ n₂ := by
+  obtain ⟨n₂, hs₂, hmi⟩ :=
+    store_mapped_mem_inj hinj.mi_inj hs₁ hinj.mi_no_overlap hf hv
+  refine ⟨n₂, hs₂, ?_⟩
+  constructor
+  · exact hmi
+  · intro b hnv
+    apply hinj.mi_freeblocks b
+    intro hvb
+    exact hnv (store_valid_block_1 chunk m₁ b₁ ofs v₁ n₁ hs₁ b hvb)
+  · intro b b' d hfb
+    exact store_valid_block_1 chunk m₂ b₂ (ofs + delta) v₂ n₂ hs₂ b'
+      (hinj.mi_mappedblocks b b' d hfb)
+  · intro a₁ a₁' d₁ a₂ a₂' d₂ q₁ q₂ hne hf₁ hf₂ hp₁ hp₂
+    apply hinj.mi_no_overlap a₁ a₁' d₁ a₂ a₂' d₂ q₁ q₂ hne hf₁ hf₂
+    · exact perm_store_2 chunk m₁ b₁ ofs v₁ n₁ hs₁ _ _ _ _ hp₁
+    · exact perm_store_2 chunk m₁ b₁ ofs v₁ n₁ hs₁ _ _ _ _ hp₂
+  · intro b b' d o hfb hp
+    apply hinj.mi_representable b b' d o hfb
+    rcases hp with hp | hp
+    · exact Or.inl (perm_store_2 chunk m₁ b₁ ofs v₁ n₁ hs₁ _ _ _ _ hp)
+    · exact Or.inr (perm_store_2 chunk m₁ b₁ ofs v₁ n₁ hs₁ _ _ _ _ hp)
+  · intro a₁ q a₂ d k p hfa hp
+    rcases hinj.mi_perm_inv a₁ q a₂ d k p hfa
+      (perm_store_2 chunk m₂ b₂ (ofs + delta) v₂ n₂ hs₂ _ _ _ _ hp) with hpold | hn
+    · exact Or.inl (perm_store_1 chunk m₁ b₁ ofs v₁ n₁ hs₁ _ _ _ _ hpold)
+    · exact Or.inr fun hpnew => hn
+        (perm_store_2 chunk m₁ b₁ ofs v₁ n₁ hs₁ _ _ _ _ hpnew)
+
+/-- Memory.v `Mem.store_unmapped_inj`: storing into an unmapped source block
+    preserves the underlying memory-content injection. -/
+private theorem store_unmapped_mem_inj {f : Val.Meminj} {chunk : MemoryChunk}
+    {m₁ n₁ m₂ : Mem} {b : Block} {ofs : Int} {v : Val}
+    (hi : mem_inj f m₁ m₂) (hs : store chunk m₁ b ofs v = some n₁)
+    (hunmapped : f b = none) : mem_inj f n₁ m₂ := by
+  constructor
+  · intro b₁ b₂ d q k p hf hp
+    exact hi.mi_perm b₁ b₂ d q k p hf
+      (perm_store_2 chunk m₁ b ofs v n₁ hs b₁ q k p hp)
+  · intro b₁ b₂ d q sz p hf hsz hr
+    apply hi.mi_align b₁ b₂ d q sz p hf hsz
+    intro x hx
+    exact perm_store_2 chunk m₁ b ofs v n₁ hs b₁ x .Max p (hr x hx)
+  · intro b₁ q b₂ d hf hp
+    have hne : b₁ ≠ b := by
+      intro e
+      subst b₁
+      rw [hunmapped] at hf
+      contradiction
+    rw [store_mem_contents chunk m₁ b ofs v n₁ hs,
+      PMap.gso b₁ b _ _ hne]
+    exact hi.mi_memval b₁ q b₂ d hf
+      (perm_store_2 chunk m₁ b ofs v n₁ hs b₁ q .Cur .Readable hp)
+
+/-- Memory.v `Mem.store_unmapped_inject`: a source-side store into an
+    unmapped block preserves the complete injection. -/
+theorem store_unmapped_inject {f : Val.Meminj} {chunk : MemoryChunk}
+    {m₁ n₁ m₂ : Mem} {b : Block} {ofs : Int} {v : Val}
+    (hinj : inject f m₁ m₂) (hs : store chunk m₁ b ofs v = some n₁)
+    (hunmapped : f b = none) : inject f n₁ m₂ := by
+  constructor
+  · exact store_unmapped_mem_inj hinj.mi_inj hs hunmapped
+  · intro b' hnv
+    apply hinj.mi_freeblocks b'
+    intro hv
+    exact hnv (store_valid_block_1 chunk m₁ b ofs v n₁ hs b' hv)
+  · exact hinj.mi_mappedblocks
+  · intro a₁ a₁' d₁ a₂ a₂' d₂ q₁ q₂ hne hf₁ hf₂ hp₁ hp₂
+    exact hinj.mi_no_overlap a₁ a₁' d₁ a₂ a₂' d₂ q₁ q₂ hne hf₁ hf₂
+      (perm_store_2 chunk m₁ b ofs v n₁ hs _ _ _ _ hp₁)
+      (perm_store_2 chunk m₁ b ofs v n₁ hs _ _ _ _ hp₂)
+  · intro a a' d o hfa hp
+    apply hinj.mi_representable a a' d o hfa
+    rcases hp with hp | hp
+    · exact Or.inl (perm_store_2 chunk m₁ b ofs v n₁ hs _ _ _ _ hp)
+    · exact Or.inr (perm_store_2 chunk m₁ b ofs v n₁ hs _ _ _ _ hp)
+  · intro a q a' d k p hfa hp
+    rcases hinj.mi_perm_inv a q a' d k p hfa hp with hpold | hn
+    · exact Or.inl (perm_store_1 chunk m₁ b ofs v n₁ hs _ _ _ _ hpold)
+    · exact Or.inr fun hpnew => hn
+        (perm_store_2 chunk m₁ b ofs v n₁ hs _ _ _ _ hpnew)
+
+/-- Memory.v `Mem.store_outside_inj`: a target-side store outside every
+    readable mapped source image preserves the underlying injection. -/
+private theorem store_outside_mem_inj {f : Val.Meminj} {chunk : MemoryChunk}
+    {m₁ m₂ n₂ : Mem} {b : Block} {ofs : Int} {v : Val}
+    (hi : mem_inj f m₁ m₂)
+    (hout : ∀ b' delta q, f b' = some (b, delta) →
+      perm m₁ b' q .Cur .Readable →
+      ofs ≤ q + delta → q + delta < ofs + size_chunk chunk → False)
+    (hs : store chunk m₂ b ofs v = some n₂) : mem_inj f m₁ n₂ := by
+  constructor
+  · intro b₁ b₂ d q k p hf hp
+    exact perm_store_1 chunk m₂ b ofs v n₂ hs b₂ (q + d) k p
+      (hi.mi_perm b₁ b₂ d q k p hf hp)
+  · exact hi.mi_align
+  · intro b₁ q b₂ d hf hp
+    rw [store_mem_contents chunk m₂ b ofs v n₂ hs, PMap.gsspec]
+    by_cases hb : b₂ = b
+    · simp only [if_pos hb]
+      subst b₂
+      rw [setN_outside]
+      · exact hi.mi_memval b₁ q b d hf hp
+      · rw [encode_val_length, ← size_chunk_conv]
+        by_cases hleft : q + d < ofs
+        · exact Or.inl hleft
+        · right
+          exact Classical.byContradiction fun hright =>
+            hout b₁ d q hf hp (by omega) (by omega)
+    · simp only [if_neg hb]
+      exact hi.mi_memval b₁ q b₂ d hf hp
+
+/-- Memory.v `Mem.store_outside_inject`: a target-side store outside every
+    mapped readable source image preserves the complete injection. -/
+theorem store_outside_inject {f : Val.Meminj} {chunk : MemoryChunk}
+    {m₁ m₂ n₂ : Mem} {b : Block} {ofs : Int} {v : Val}
+    (hinj : inject f m₁ m₂)
+    (hout : ∀ b' delta q, f b' = some (b, delta) →
+      perm m₁ b' q .Cur .Readable →
+      ofs ≤ q + delta → q + delta < ofs + size_chunk chunk → False)
+    (hs : store chunk m₂ b ofs v = some n₂) : inject f m₁ n₂ := by
+  constructor
+  · exact store_outside_mem_inj hinj.mi_inj hout hs
+  · exact hinj.mi_freeblocks
+  · intro a a' d hfa
+    exact store_valid_block_1 chunk m₂ b ofs v n₂ hs a'
+      (hinj.mi_mappedblocks a a' d hfa)
+  · exact hinj.mi_no_overlap
+  · exact hinj.mi_representable
+  · intro a q a' d k p hfa hp
+    exact hinj.mi_perm_inv a q a' d k p hfa
+      (perm_store_2 chunk m₂ b ofs v n₂ hs a' (q + d) k p hp)
+
+/-- Memory.v `Mem.store_outside_extends`: a target-side store outside every
+    readable source location preserves memory extension. -/
+theorem store_outside_extends {chunk : MemoryChunk}
+    {m₁ m₂ n₂ : Mem} {b : Block} {ofs : Int} {v : Val}
+    (hext : «extends» m₁ m₂) (hs : store chunk m₂ b ofs v = some n₂)
+    (hout : ∀ q, perm m₁ b q .Cur .Readable →
+      ofs ≤ q → q < ofs + size_chunk chunk → False) :
+    «extends» m₁ n₂ := by
+  constructor
+  · rw [nextblock_store chunk m₂ b ofs v n₂ hs]
+    exact hext.mext_next
+  · apply store_outside_mem_inj hext.mext_inj ?_ hs
+    intro b' delta q hf hp hlo hhi
+    simp [inject_id] at hf
+    obtain ⟨rfl, rfl⟩ := hf
+    exact hout q hp (by simpa using hlo) (by simpa using hhi)
+  · intro b' q k p hp
+    exact hext.mext_perm_inv b' q k p
+      (perm_store_2 chunk m₂ b ofs v n₂ hs b' q k p hp)
+
+/-- Memory.v `Mem.address_inject_gen`: representability holds for either a
+    valid address or the one-past-the-end address immediately following it. -/
+theorem address_inject_gen {f : Val.Meminj} {m₁ m₂ : Mem}
+    {b₁ b₂ : Block} {ofs : Ptrofs} {delta : Int} {p : Permission}
+    (hinj : inject f m₁ m₂)
+    (hp : perm m₁ b₁ (POfs.unsigned ofs) .Cur p ∨
+      perm m₁ b₁ (POfs.unsigned ofs - 1) .Cur p)
+    (hf : f b₁ = some (b₂, delta)) :
+    POfs.unsigned (POfs.add ofs (POfs.repr delta)) = POfs.unsigned ofs + delta := by
+  have hmax : perm m₁ b₁ (POfs.unsigned ofs) .Max .Nonempty ∨
+      perm m₁ b₁ (POfs.unsigned ofs - 1) .Max .Nonempty := by
+    rcases hp with hp | hp
+    · exact Or.inl (perm_implies m₁ b₁ _ .Max p .Nonempty
+        (perm_cur_max m₁ b₁ _ p hp) (.perm_any_N _))
+    · exact Or.inr (perm_implies m₁ b₁ _ .Max p .Nonempty
+        (perm_cur_max m₁ b₁ _ p hp) (.perm_any_N _))
+  obtain ⟨_, hlo, hhi⟩ := hinj.mi_representable b₁ b₂ delta ofs hf hmax
+  have hadd : I64.add ofs (I64.repr delta) =
+      I64.repr (I64.unsigned ofs + delta) := by
+    simp [I64.add, I64.repr, I64.unsigned, BitVec.ofInt_add, BitVec.ofNat_toNat]
+  unfold POfs.add POfs.repr POfs.unsigned
+  rw [hadd, I64.unsigned_repr]
+  · exact hlo
+  · exact hhi
+
+/-- Memory.v `Mem.address_inject`. -/
+theorem address_inject {f : Val.Meminj} {m₁ m₂ : Mem}
+    {b₁ b₂ : Block} {ofs : Ptrofs} {delta : Int} {p : Permission}
+    (hinj : inject f m₁ m₂)
+    (hp : perm m₁ b₁ (POfs.unsigned ofs) .Cur p)
+    (hf : f b₁ = some (b₂, delta)) :
+    POfs.unsigned (POfs.add ofs (POfs.repr delta)) = POfs.unsigned ofs + delta :=
+  address_inject_gen hinj (Or.inl hp) hf
+
+/-- Memory.v `Mem.address_inject_1`: the one-past-the-end specialization of
+    `address_inject_gen`. -/
+theorem address_inject_1 {f : Val.Meminj} {m₁ m₂ : Mem}
+    {b₁ b₂ : Block} {ofs : Ptrofs} {delta : Int} {p : Permission}
+    (hinj : inject f m₁ m₂)
+    (hp : perm m₁ b₁ (POfs.unsigned ofs - 1) .Cur p)
+    (hf : f b₁ = some (b₂, delta)) :
+    POfs.unsigned (POfs.add ofs (POfs.repr delta)) = POfs.unsigned ofs + delta :=
+  address_inject_gen hinj (Or.inr hp) hf
+
+/-- Memory.v `Mem.weak_valid_pointer_inject_no_overflow`: injecting a weakly
+    valid pointer cannot wrap its machine offset. -/
+theorem weak_valid_pointer_inject_no_overflow {f : Val.Meminj} {m₁ m₂ : Mem}
+    {b b' : Block} {ofs : Ptrofs} {delta : Int}
+    (hinj : inject f m₁ m₂)
+    (hp : weak_valid_pointer m₁ b (POfs.unsigned ofs) = true)
+    (hf : f b = some (b', delta)) :
+    0 ≤ POfs.unsigned ofs + POfs.unsigned (POfs.repr delta) ∧
+      POfs.unsigned ofs + POfs.unsigned (POfs.repr delta) ≤
+        POfs.max_unsigned := by
+  have hp' : perm m₁ b (POfs.unsigned ofs) .Max .Nonempty ∨
+      perm m₁ b (POfs.unsigned ofs - 1) .Max .Nonempty := by
+    rw [weak_valid_pointer_spec] at hp
+    rcases hp with hp | hp
+    · exact Or.inl (perm_cur_max m₁ b _ .Nonempty
+        ((valid_pointer_nonempty_perm m₁ b _).mp hp))
+    · exact Or.inr (perm_cur_max m₁ b _ .Nonempty
+        ((valid_pointer_nonempty_perm m₁ b _).mp hp))
+  obtain ⟨hdelta, hlo, hhi⟩ :=
+    hinj.mi_representable b b' delta ofs hf hp'
+  have hdeltaMax : delta ≤ POfs.max_unsigned := by
+    have hofs := (I64.unsigned_range_2 ofs).1
+    unfold POfs.unsigned at hlo hhi hofs
+    omega
+  have hrepr : POfs.unsigned (POfs.repr delta) = delta := by
+    exact I64.unsigned_repr delta hdelta hdeltaMax
+  rw [hrepr]
+  exact ⟨hlo, hhi⟩
+
+/-- Memory.v `Mem.valid_pointer_inject_no_overflow`. -/
+theorem valid_pointer_inject_no_overflow {f : Val.Meminj} {m₁ m₂ : Mem}
+    {b b' : Block} {ofs : Ptrofs} {delta : Int}
+    (hinj : inject f m₁ m₂)
+    (hp : valid_pointer m₁ b (POfs.unsigned ofs) = true)
+    (hf : f b = some (b', delta)) :
+    0 ≤ POfs.unsigned ofs + POfs.unsigned (POfs.repr delta) ∧
+      POfs.unsigned ofs + POfs.unsigned (POfs.repr delta) ≤
+        POfs.max_unsigned :=
+  weak_valid_pointer_inject_no_overflow hinj
+    (valid_pointer_implies m₁ b (POfs.unsigned ofs) hp) hf
+
+/-- Memory.v `Mem.valid_pointer_inject_val`: validity is transported through
+    a value-level pointer injection. -/
+theorem valid_pointer_inject_val {f : Val.Meminj} {m₁ m₂ : Mem}
+    {b b' : Block} {ofs ofs' : Ptrofs}
+    (hinj : inject f m₁ m₂)
+    (hp : valid_pointer m₁ b (POfs.unsigned ofs) = true)
+    (hv : Val.inject f (.Vptr b ofs) (.Vptr b' ofs')) :
+    valid_pointer m₂ b' (POfs.unsigned ofs') = true := by
+  cases hv with
+  | inject_ptr _ _ _ _ delta hf heq =>
+      subst ofs'
+      rw [address_inject hinj
+        ((valid_pointer_nonempty_perm m₁ b _).mp hp) hf]
+      exact valid_pointer_inject hf hinj hp
+
+/-- Memory.v `Mem.weak_valid_pointer_inject_val`: weak validity is transported
+    through a value-level pointer injection. -/
+theorem weak_valid_pointer_inject_val {f : Val.Meminj} {m₁ m₂ : Mem}
+    {b b' : Block} {ofs ofs' : Ptrofs}
+    (hinj : inject f m₁ m₂)
+    (hp : weak_valid_pointer m₁ b (POfs.unsigned ofs) = true)
+    (hv : Val.inject f (.Vptr b ofs) (.Vptr b' ofs')) :
+    weak_valid_pointer m₂ b' (POfs.unsigned ofs') = true := by
+  cases hv with
+  | inject_ptr _ _ _ _ delta hf heq =>
+      subst ofs'
+      have hpPerm : perm m₁ b (POfs.unsigned ofs) .Cur .Nonempty ∨
+          perm m₁ b (POfs.unsigned ofs - 1) .Cur .Nonempty := by
+        rw [weak_valid_pointer_spec] at hp
+        exact hp.imp
+          ((valid_pointer_nonempty_perm m₁ b _).mp)
+          ((valid_pointer_nonempty_perm m₁ b _).mp)
+      rw [address_inject_gen hinj hpPerm hf]
+      exact weak_valid_pointer_inject hf hinj hp
+
+/-- Memory.v `Mem.address_inject_below`. -/
+theorem address_inject_below {f : Val.Meminj} {m₁ m₂ : Mem}
+    {chunk : MemoryChunk} {b₁ b₂ : Block} {ofs : Ptrofs} {delta : Int}
+    (hinj : inject f m₁ m₂)
+    (ha : valid_access m₁ chunk b₁ (POfs.unsigned ofs) .Nonempty)
+    (hbound : POfs.unsigned ofs + size_chunk chunk ≤ I64.modulus)
+    (hf : f b₁ = some (b₂, delta)) :
+    POfs.unsigned (POfs.add ofs (POfs.repr delta)) + size_chunk chunk ≤ I64.modulus := by
+  rw [address_inject hinj (ha.1 _ (by have := size_chunk_pos chunk; omega)) hf]
+  let last := POfs.unsigned ofs + size_chunk chunk - 1
+  let lastOfs := POfs.repr last
+  have hlast : POfs.unsigned lastOfs = last := by
+    unfold lastOfs POfs.repr POfs.unsigned
+    apply I64.unsigned_repr
+    · have hu : 0 ≤ I64.unsigned ofs := (I64.unsigned_range_2 ofs).1
+      have := size_chunk_pos chunk
+      unfold last POfs.unsigned
+      omega
+    · unfold last POfs.unsigned I64.max_unsigned I64.modulus at *
+      omega
+  have hp : perm m₁ b₁ (POfs.unsigned lastOfs) .Cur .Nonempty := by
+    apply ha.1
+    rw [hlast]
+    dsimp [last]
+    have := size_chunk_pos chunk
+    omega
+  have hmax := perm_cur_max m₁ b₁ _ .Nonempty hp
+  obtain ⟨_, _, hu⟩ := hinj.mi_representable b₁ b₂ delta lastOfs hf (Or.inl hmax)
+  rw [hlast] at hu
+  unfold last POfs.max_unsigned I64.max_unsigned I64.modulus at *
+  omega
+
+theorem storev_mapped_inject {f : Val.Meminj} {chunk : MemoryChunk}
+    {m₁ n₁ m₂ : Mem} {a₁ a₂ v₁ v₂ : Val}
+    (hinj : inject f m₁ m₂) (hs₁ : storev chunk m₁ a₁ v₁ = some n₁)
+    (ha : Val.inject f a₁ a₂) (hv : Val.inject f v₁ v₂) :
+    ∃ n₂, storev chunk m₂ a₂ v₂ = some n₂ ∧ inject f n₁ n₂ := by
+  cases ha with
+  | inject_int i => simp [storev] at hs₁
+  | inject_long i => simp [storev] at hs₁
+  | inject_float x => simp [storev] at hs₁
+  | inject_single x => simp [storev] at hs₁
+  | val_inject_undef x => simp [storev] at hs₁
+  | inject_ptr b₁ ofs₁ b₂ ofs₂ delta hf heq =>
+    subst ofs₂
+    change (if POfs.unsigned ofs₁ + size_chunk chunk ≤ I64.modulus
+      then store chunk m₁ b₁ (POfs.unsigned ofs₁) v₁ else none) = some n₁ at hs₁
+    have hsrc : POfs.unsigned ofs₁ + size_chunk chunk ≤ I64.modulus :=
+      Classical.byContradiction fun hn => by
+        rw [if_neg hn] at hs₁
+        contradiction
+    rw [if_pos hsrc] at hs₁
+    have hva := store_valid_access_3 chunk m₁ b₁ (POfs.unsigned ofs₁) v₁ n₁ hs₁
+    have htgt := address_inject_below hinj
+      ⟨fun q hq => perm_implies m₁ b₁ q .Cur .Writable .Nonempty
+        (hva.1 q hq) (.perm_any_N _), hva.2⟩ hsrc hf
+    obtain ⟨n₂, hs₂, hi₂⟩ := store_mapped_inject hinj hs₁ hf hv
+    refine ⟨n₂, ?_, hi₂⟩
+    change (if POfs.unsigned (POfs.add ofs₁ (POfs.repr delta)) + size_chunk chunk ≤ I64.modulus
+      then store chunk m₂ b₂ (POfs.unsigned (POfs.add ofs₁ (POfs.repr delta))) v₂
+      else none) = some n₂
+    rw [if_pos htgt, address_inject hinj
+      (hva.1 _ (by have := size_chunk_pos chunk; omega)) hf]
+    exact hs₂
+
+private theorem inject_id_no_overlap (m : Mem) : meminj_no_overlap inject_id m := by
+  intro b₁ b₁' d₁ b₂ b₂' d₂ q₁ q₂ hne hf₁ hf₂ _ _
+  simp [inject_id] at hf₁ hf₂
+  obtain ⟨rfl, rfl⟩ := hf₁
+  obtain ⟨rfl, rfl⟩ := hf₂
+  exact Or.inl hne
+
+theorem store_within_extends {chunk : MemoryChunk} {m₁ m₂ n₁ : Mem}
+    {b : Block} {ofs : Int} {v₁ v₂ : Val}
+    (hext : «extends» m₁ m₂) (hs₁ : store chunk m₁ b ofs v₁ = some n₁)
+    (hv : Val.lessdef v₁ v₂) :
+    ∃ n₂, store chunk m₂ b ofs v₂ = some n₂ ∧ «extends» n₁ n₂ := by
+  obtain ⟨n₂, hs₂, hmi⟩ := store_mapped_mem_inj hext.mext_inj hs₁
+    (inject_id_no_overlap m₁) (show inject_id b = some (b, 0) by rfl)
+    ((val_inject_id v₁ v₂).mpr hv)
+  have hs₂' : store chunk m₂ b ofs v₂ = some n₂ := by simpa using hs₂
+  refine ⟨n₂, hs₂', ?_⟩
+  constructor
+  · rw [nextblock_store chunk m₁ b ofs v₁ n₁ hs₁,
+      nextblock_store chunk m₂ b ofs v₂ n₂ hs₂']
+    exact hext.mext_next
+  · exact hmi
+  · intro b' q k p hp
+    have hpold := perm_store_2 chunk m₂ b ofs v₂ n₂ hs₂' b' q k p hp
+    rcases hext.mext_perm_inv b' q k p hpold with hp₁ | hn
+    · exact Or.inl (perm_store_1 chunk m₁ b ofs v₁ n₁ hs₁ b' q k p hp₁)
+    · exact Or.inr fun hpnew => hn
+        (perm_store_2 chunk m₁ b ofs v₁ n₁ hs₁ b' q .Max .Nonempty hpnew)
+
+theorem storev_extends {chunk : MemoryChunk} {m₁ m₂ n₁ : Mem}
+    {a₁ a₂ v₁ v₂ : Val} (hext : «extends» m₁ m₂)
+    (hs₁ : storev chunk m₁ a₁ v₁ = some n₁)
+    (ha : Val.lessdef a₁ a₂) (hv : Val.lessdef v₁ v₂) :
+    ∃ n₂, storev chunk m₂ a₂ v₂ = some n₂ ∧ «extends» n₁ n₂ := by
+  cases a₁ with
+  | Vptr b ofs =>
+    cases ha with
+    | lessdef_refl _ =>
+      change (if POfs.unsigned ofs + size_chunk chunk ≤ I64.modulus
+        then store chunk m₁ b (POfs.unsigned ofs) v₁ else none) = some n₁ at hs₁
+      by_cases hc : POfs.unsigned ofs + size_chunk chunk ≤ I64.modulus
+      · rw [if_pos hc] at hs₁
+        obtain ⟨n₂, hs₂, he₂⟩ := store_within_extends hext hs₁ hv
+        exact ⟨n₂, by change (if _ then _ else _) = _; rw [if_pos hc]; exact hs₂, he₂⟩
+      · rw [if_neg hc] at hs₁
+        contradiction
+  | Vundef => simp [storev] at hs₁
+  | Vint i => simp [storev] at hs₁
+  | Vlong i => simp [storev] at hs₁
+  | Vfloat x => simp [storev] at hs₁
+  | Vsingle x => simp [storev] at hs₁
+
+theorem load_extends {chunk : MemoryChunk} {m₁ m₂ : Mem}
+    {b : Block} {ofs : Int} {v₁ : Val} (hext : «extends» m₁ m₂)
+    (hload : load chunk m₁ b ofs = some v₁) :
+    ∃ v₂, load chunk m₂ b ofs = some v₂ ∧ Val.lessdef v₁ v₂ := by
+  have hva₁ := load_valid_access m₁ chunk b ofs v₁ hload
+  have hva₂ := valid_access_extends hext hva₁
+  let bytes₂ := getN (size_chunk_nat chunk) ofs (PMap.get b m₂.mem_contents)
+  refine ⟨decode_val chunk bytes₂, ?_, ?_⟩
+  · unfold load
+    rw [if_pos hva₂]
+  · rw [load_result chunk m₁ b ofs v₁ hload]
+    apply (val_inject_id _ _).mp
+    apply decode_val_inject
+    simpa using getN_inject hext.mext_inj (show inject_id b = some (b, 0) by rfl)
+      (size_chunk_nat chunk) ofs (fun q hq => hva₁.1 q (by rw [size_chunk_conv]; exact hq))
+
+theorem loadv_extends {chunk : MemoryChunk} {m₁ m₂ : Mem}
+    {a₁ a₂ v₁ : Val} (hext : «extends» m₁ m₂)
+    (hload : loadv chunk m₁ a₁ = some v₁) (ha : Val.lessdef a₁ a₂) :
+    ∃ v₂, loadv chunk m₂ a₂ = some v₂ ∧ Val.lessdef v₁ v₂ := by
+  cases a₁ with
+  | Vptr b ofs =>
+    cases ha with
+    | lessdef_refl _ =>
+      change (if POfs.unsigned ofs + size_chunk chunk ≤ I64.modulus
+        then load chunk m₁ b (POfs.unsigned ofs) else none) = some v₁ at hload
+      change ∃ v₂, (if POfs.unsigned ofs + size_chunk chunk ≤ I64.modulus
+        then load chunk m₂ b (POfs.unsigned ofs) else none) = some v₂ ∧ Val.lessdef v₁ v₂
+      by_cases hc : POfs.unsigned ofs + size_chunk chunk ≤ I64.modulus
+      · rw [if_pos hc] at hload ⊢
+        exact load_extends hext hload
+      · rw [if_neg hc] at hload
+        contradiction
+  | Vundef => simp [loadv] at hload
+  | Vint i => simp [loadv] at hload
+  | Vlong i => simp [loadv] at hload
+  | Vfloat x => simp [loadv] at hload
+  | Vsingle x => simp [loadv] at hload
+
+theorem loadv_inject {f : Val.Meminj} {chunk : MemoryChunk} {m₁ m₂ : Mem}
+    {a₁ a₂ v₁ : Val} (hinj : inject f m₁ m₂)
+    (hload : loadv chunk m₁ a₁ = some v₁) (ha : Val.inject f a₁ a₂) :
+    ∃ v₂, loadv chunk m₂ a₂ = some v₂ ∧ Val.inject f v₁ v₂ := by
+  cases ha with
+  | inject_int i => simp [loadv] at hload
+  | inject_long i => simp [loadv] at hload
+  | inject_float x => simp [loadv] at hload
+  | inject_single x => simp [loadv] at hload
+  | val_inject_undef x => simp [loadv] at hload
+  | inject_ptr b₁ ofs₁ b₂ ofs₂ delta hf heq =>
+    subst ofs₂
+    change (if POfs.unsigned ofs₁ + size_chunk chunk ≤ I64.modulus
+      then load chunk m₁ b₁ (POfs.unsigned ofs₁) else none) = some v₁ at hload
+    have hsrc : POfs.unsigned ofs₁ + size_chunk chunk ≤ I64.modulus :=
+      Classical.byContradiction fun hn => by
+        rw [if_neg hn] at hload
+        contradiction
+    rw [if_pos hsrc] at hload
+    have hva := load_valid_access m₁ chunk b₁ (POfs.unsigned ofs₁) v₁ hload
+    have htgt := address_inject_below hinj
+      ⟨fun q hq => perm_implies m₁ b₁ q .Cur .Readable .Nonempty
+        (hva.1 q hq) (.perm_any_N _), hva.2⟩ hsrc hf
+    obtain ⟨v₂, hload₂, hv₂⟩ := load_inject hinj hload hf
+    refine ⟨v₂, ?_, hv₂⟩
+    change (if POfs.unsigned (POfs.add ofs₁ (POfs.repr delta)) + size_chunk chunk ≤ I64.modulus
+      then load chunk m₂ b₂ (POfs.unsigned (POfs.add ofs₁ (POfs.repr delta)))
+      else none) = some v₂
+    rw [if_pos htgt, address_inject hinj
+      (hva.1 _ (by have := size_chunk_pos chunk; omega)) hf]
+    exact hload₂
+
+theorem loadbytes_unchanged_on_1 {P : Block → Int → Prop}
+    {m m' : Mem} {b : Block} {ofs n : Int}
+    (hu : unchanged_on P m m') (hvb : valid_block m b)
+    (hp : ∀ i, ofs ≤ i → i < ofs + n → P b i) :
+    loadbytes m' b ofs n = loadbytes m b ofs n := by
+  unfold loadbytes
+  by_cases hr : range_perm m b ofs (ofs + n) .Cur .Readable
+  · have hr' : range_perm m' b ofs (ofs + n) .Cur .Readable := by
+      intro i hi
+      exact perm_unchanged_on hu (hp i hi.1 hi.2) (hr i hi)
+    rw [if_pos hr, if_pos hr']
+    congr 1
+    apply getN_exten
+    intro i hi
+    by_cases hn : 0 ≤ n
+    · apply hu.unchanged_on_contents b i
+        (hp i hi.1 (by rw [Int.toNat_of_nonneg hn] at hi; exact hi.2))
+      apply hr i
+      rw [Int.toNat_of_nonneg hn] at hi
+      exact hi
+    · have : ¬ i < ofs + n.toNat := by
+        have hz : n.toNat = 0 := Int.toNat_of_nonpos (by omega)
+        rw [hz]
+        omega
+      exact absurd hi.2 this
+  · have hr' : ¬ range_perm m' b ofs (ofs + n) .Cur .Readable := by
+      intro h'
+      apply hr
+      intro i hi
+      exact perm_unchanged_on_2 hu (hp i hi.1 hi.2) hvb (h' i hi)
+    rw [if_neg hr, if_neg hr']
+
+theorem loadbytes_unchanged_on {P : Block → Int → Prop}
+    {m m' : Mem} {b : Block} {ofs n : Int} {bytes : List Memval}
+    (hu : unchanged_on P m m') (hvb : valid_block m b)
+    (hload : loadbytes m' b ofs n = some bytes)
+    (hp : ∀ i, ofs ≤ i → i < ofs + n → P b i) :
+    loadbytes m b ofs n = some bytes := by
+  rw [← loadbytes_unchanged_on_1 hu hvb hp]
+  exact hload
+
+theorem load_unchanged_on_1 {P : Block → Int → Prop}
+    {m m' : Mem} {chunk : MemoryChunk} {b : Block} {ofs : Int}
+    (hu : unchanged_on P m m') (hvb : valid_block m b)
+    (hp : ∀ i, ofs ≤ i → i < ofs + size_chunk chunk → P b i) :
+    load chunk m' b ofs = load chunk m b ofs := by
+  unfold load
+  by_cases hva : valid_access m chunk b ofs .Readable
+  · have hva' : valid_access m' chunk b ofs .Readable := by
+      exact ⟨fun i hi => perm_unchanged_on hu (hp i hi.1 hi.2) (hva.1 i hi), hva.2⟩
+    rw [if_pos hva, if_pos hva']
+    congr 2
+    apply getN_exten
+    intro i hi
+    apply hu.unchanged_on_contents b i
+    · apply hp i hi.1
+      rw [size_chunk_conv]
+      exact hi.2
+    · apply hva.1 i
+      rw [size_chunk_conv]
+      exact hi
+  · have hva' : ¬ valid_access m' chunk b ofs .Readable := by
+      intro h'
+      apply hva
+      refine ⟨?_, h'.2⟩
+      intro i hi
+      exact perm_unchanged_on_2 hu (hp i hi.1 hi.2) hvb (h'.1 i hi)
+    rw [if_neg hva, if_neg hva']
+
+theorem load_unchanged_on {P : Block → Int → Prop}
+    {m m' : Mem} {chunk : MemoryChunk} {b : Block} {ofs : Int} {v : Val}
+    (hu : unchanged_on P m m')
+    (hp : ∀ i, ofs ≤ i → i < ofs + size_chunk chunk → P b i)
+    (hload : load chunk m b ofs = some v) : load chunk m' b ofs = some v := by
+  rw [load_unchanged_on_1 hu (perm_valid_block m b ofs .Cur .Readable
+    ((load_valid_access m chunk b ofs v hload).1 ofs
+      (by have := size_chunk_pos chunk; omega))) hp]
+  exact hload
+
+theorem storebytes_unchanged_on (P : Block → Int → Prop)
+    {m m' : Mem} {b : Block} {ofs : Int} {bytes : List Memval}
+    (hstore : storebytes m b ofs bytes = some m')
+    (hout : ∀ i, ofs ≤ i → i < ofs + bytes.length → ¬ P b i) :
+    unchanged_on P m m' := by
+  constructor
+  · rw [nextblock_storebytes m b ofs bytes m' hstore]
+    exact Pos.le_refl _
+  · intro b' q k p _ _
+    constructor
+    · exact perm_storebytes_1 m b ofs bytes m' hstore b' q k p
+    · exact perm_storebytes_2 m b ofs bytes m' hstore b' q k p
+  · intro b' q hp _
+    rw [storebytes_mem_contents m b ofs bytes m' hstore, PMap.gsspec]
+    by_cases hb : b' = b
+    · simp only [if_pos hb]
+      subst b'
+      apply setN_outside
+      by_cases hleft : q < ofs
+      · exact Or.inl hleft
+      · right
+        exact Classical.byContradiction fun hright =>
+          hout q (by omega) (by omega) hp
+    · simp only [if_neg hb]
+
+private theorem storebytes_mapped_mem_inj {f : Val.Meminj}
+    {m₁ n₁ m₂ : Mem} {b₁ b₂ : Block} {ofs delta : Int}
+    {bytes₁ bytes₂ : List Memval} (hi : mem_inj f m₁ m₂)
+    (hs₁ : storebytes m₁ b₁ ofs bytes₁ = some n₁)
+    (hno : meminj_no_overlap f m₁) (hf : f b₁ = some (b₂, delta))
+    (hbytes : ListForall2 (memval_inject f) bytes₁ bytes₂) :
+    ∃ n₂, storebytes m₂ b₂ (ofs + delta) bytes₂ = some n₂ ∧ mem_inj f n₁ n₂ := by
+  have hr₁ := storebytes_range_perm m₁ b₁ ofs bytes₁ n₁ hs₁
+  have hlen : bytes₁.length = bytes₂.length := ListForall2.length_eq hbytes
+  have hr₂ : range_perm m₂ b₂ (ofs + delta) (ofs + delta + bytes₂.length) .Cur .Writable := by
+    intro q hq
+    have hp := hi.mi_perm b₁ b₂ delta (q - delta) .Cur .Writable hf
+      (hr₁ (q - delta) (by rw [hlen]; omega))
+    have : q - delta + delta = q := by omega
+    rwa [this] at hp
+  obtain ⟨n₂, hs₂⟩ := range_perm_storebytes m₂ b₂ (ofs + delta) bytes₂ hr₂
+  refine ⟨n₂, hs₂, ?_⟩
+  constructor
+  · intro a₁ a₂ d q k p hfa hp
+    exact perm_storebytes_1 m₂ b₂ (ofs + delta) bytes₂ n₂ hs₂ a₂ (q + d) k p
+      (hi.mi_perm a₁ a₂ d q k p hfa
+        (perm_storebytes_2 m₁ b₁ ofs bytes₁ n₁ hs₁ a₁ q k p hp))
+  · intro a₁ a₂ d q sz p hfa hsz hr
+    apply hi.mi_align a₁ a₂ d q sz p hfa hsz
+    intro x hx
+    exact perm_storebytes_2 m₁ b₁ ofs bytes₁ n₁ hs₁ a₁ x .Max p (hr x hx)
+  · intro a₁ q a₂ d hfa hp
+    have hpold := perm_storebytes_2 m₁ b₁ ofs bytes₁ n₁ hs₁
+      a₁ q .Cur .Readable hp
+    rw [storebytes_mem_contents m₁ b₁ ofs bytes₁ n₁ hs₁,
+      storebytes_mem_contents m₂ b₂ (ofs + delta) bytes₂ n₂ hs₂,
+      PMap.gsspec, PMap.gsspec]
+    by_cases e₁ : a₁ = b₁
+    · subst a₁
+      have hm := hfa
+      rw [hf] at hm
+      cases hm
+      simp only [if_true]
+      exact setN_inject (fun x => perm m₁ b₁ x .Cur .Readable) delta f hbytes ofs _ _
+        (fun x hx => hi.mi_memval b₁ x b₂ delta hf hx) q hpold
+    · simp only [if_neg e₁]
+      by_cases e₂ : a₂ = b₂
+      · subst a₂
+        simp only [if_true]
+        rw [setN_outside]
+        · exact hi.mi_memval a₁ q b₂ d hfa hpold
+        · by_cases hleft : q + d < ofs + delta
+          · exact Or.inl hleft
+          · right
+            exact Classical.byContradiction fun hright => by
+              have hwrite : perm m₁ b₁ (q + d - delta) .Max .Nonempty := by
+                apply perm_implies m₁ b₁ _ .Max .Writable .Nonempty
+                · apply perm_cur_max
+                  apply hr₁
+                  rw [hlen]
+                  omega
+                · exact .perm_any_N _
+              have hread : perm m₁ a₁ q .Max .Nonempty :=
+                perm_implies m₁ a₁ q .Max .Readable .Nonempty
+                  (perm_cur_max m₁ a₁ q .Readable hpold) (.perm_any_N _)
+              rcases hno a₁ b₂ d b₁ b₂ delta q (q + d - delta)
+                e₁ hfa hf hread hwrite with hb | ho
+              · exact hb rfl
+              · exact ho (by omega)
+      · simp only [if_neg e₂]
+        exact hi.mi_memval a₁ q a₂ d hfa hpold
+
+theorem storebytes_mapped_inject {f : Val.Meminj}
+    {m₁ n₁ m₂ : Mem} {b₁ b₂ : Block} {ofs delta : Int}
+    {bytes₁ bytes₂ : List Memval} (hinj : inject f m₁ m₂)
+    (hs₁ : storebytes m₁ b₁ ofs bytes₁ = some n₁)
+    (hf : f b₁ = some (b₂, delta))
+    (hbytes : ListForall2 (memval_inject f) bytes₁ bytes₂) :
+    ∃ n₂, storebytes m₂ b₂ (ofs + delta) bytes₂ = some n₂ ∧ inject f n₁ n₂ := by
+  obtain ⟨n₂, hs₂, hmi⟩ :=
+    storebytes_mapped_mem_inj hinj.mi_inj hs₁ hinj.mi_no_overlap hf hbytes
+  refine ⟨n₂, hs₂, ?_⟩
+  constructor
+  · exact hmi
+  · intro b hnv
+    apply hinj.mi_freeblocks b
+    intro hv
+    exact hnv (storebytes_valid_block_1 m₁ b₁ ofs bytes₁ n₁ hs₁ b hv)
+  · intro b b' d hfb
+    exact storebytes_valid_block_1 m₂ b₂ (ofs + delta) bytes₂ n₂ hs₂ b'
+      (hinj.mi_mappedblocks b b' d hfb)
+  · intro a₁ a₁' d₁ a₂ a₂' d₂ q₁ q₂ hne hf₁ hf₂ hp₁ hp₂
+    exact hinj.mi_no_overlap a₁ a₁' d₁ a₂ a₂' d₂ q₁ q₂ hne hf₁ hf₂
+      (perm_storebytes_2 m₁ b₁ ofs bytes₁ n₁ hs₁ _ _ _ _ hp₁)
+      (perm_storebytes_2 m₁ b₁ ofs bytes₁ n₁ hs₁ _ _ _ _ hp₂)
+  · intro b b' d o hfb hp
+    apply hinj.mi_representable b b' d o hfb
+    rcases hp with hp | hp
+    · exact Or.inl (perm_storebytes_2 m₁ b₁ ofs bytes₁ n₁ hs₁ _ _ _ _ hp)
+    · exact Or.inr (perm_storebytes_2 m₁ b₁ ofs bytes₁ n₁ hs₁ _ _ _ _ hp)
+  · intro a₁ q a₂ d k p hfa hp
+    rcases hinj.mi_perm_inv a₁ q a₂ d k p hfa
+      (perm_storebytes_2 m₂ b₂ (ofs + delta) bytes₂ n₂ hs₂ _ _ _ _ hp) with hpold | hn
+    · exact Or.inl (perm_storebytes_1 m₁ b₁ ofs bytes₁ n₁ hs₁ _ _ _ _ hpold)
+    · exact Or.inr fun hpnew => hn
+        (perm_storebytes_2 m₁ b₁ ofs bytes₁ n₁ hs₁ _ _ _ _ hpnew)
+
+theorem storebytes_within_extends {m₁ m₂ n₁ : Mem} {b : Block} {ofs : Int}
+    {bytes₁ bytes₂ : List Memval} (hext : «extends» m₁ m₂)
+    (hs₁ : storebytes m₁ b ofs bytes₁ = some n₁)
+    (hbytes : ListForall2 memval_lessdef bytes₁ bytes₂) :
+    ∃ n₂, storebytes m₂ b ofs bytes₂ = some n₂ ∧ «extends» n₁ n₂ := by
+  obtain ⟨n₂, hs₂, hmi⟩ := storebytes_mapped_mem_inj hext.mext_inj hs₁
+    (inject_id_no_overlap m₁) (show inject_id b = some (b, 0) by rfl) hbytes
+  have hs₂' : storebytes m₂ b ofs bytes₂ = some n₂ := by simpa using hs₂
+  refine ⟨n₂, hs₂', ?_⟩
+  constructor
+  · rw [nextblock_storebytes m₁ b ofs bytes₁ n₁ hs₁,
+      nextblock_storebytes m₂ b ofs bytes₂ n₂ hs₂']
+    exact hext.mext_next
+  · exact hmi
+  · intro b' q k p hp
+    have hpold := perm_storebytes_2 m₂ b ofs bytes₂ n₂ hs₂' b' q k p hp
+    rcases hext.mext_perm_inv b' q k p hpold with hp₁ | hn
+    · exact Or.inl (perm_storebytes_1 m₁ b ofs bytes₁ n₁ hs₁ b' q k p hp₁)
+    · exact Or.inr fun hpnew => hn
+        (perm_storebytes_2 m₁ b ofs bytes₁ n₁ hs₁ b' q .Max .Nonempty hpnew)
+
+theorem loadbytes_extends {m₁ m₂ : Mem} {b : Block} {ofs len : Int}
+    {bytes₁ : List Memval} (hext : «extends» m₁ m₂)
+    (hload : loadbytes m₁ b ofs len = some bytes₁) :
+    ∃ bytes₂, loadbytes m₂ b ofs len = some bytes₂ ∧
+      ListForall2 memval_lessdef bytes₁ bytes₂ := by
+  have hr₁ := loadbytes_range_perm m₁ b ofs len bytes₁ hload
+  have hr₂ : range_perm m₂ b ofs (ofs + len) .Cur .Readable := by
+    intro q hq
+    simpa using hext.mext_inj.mi_perm b b 0 q .Cur .Readable (by rfl) (hr₁ q hq)
+  let bytes₂ := getN len.toNat ofs (PMap.get b m₂.mem_contents)
+  refine ⟨bytes₂, ?_, ?_⟩
+  · unfold loadbytes
+    rw [if_pos hr₂]
+  · unfold loadbytes at hload
+    rw [if_pos hr₁] at hload
+    cases hload
+    have hgi := getN_inject hext.mext_inj
+      (show inject_id b = some (b, 0) by rfl) len.toNat ofs (by
+        intro q hq
+        by_cases hn : 0 ≤ len
+        · rw [Int.toNat_of_nonneg hn] at hq
+          exact hr₁ q hq
+        · omega)
+    simpa [bytes₂, memval_lessdef] using hgi
+
+/-- Successful byte stores commute with memory extension.  CompCert names
+    the underlying theorem `storebytes_within_extends`. -/
+theorem storebytes_extends {m₁ m₂ n₁ : Mem} {b : Block} {ofs : Int}
+    {bytes₁ bytes₂ : List Memval} (hext : «extends» m₁ m₂)
+    (hs₁ : storebytes m₁ b ofs bytes₁ = some n₁)
+    (hbytes : ListForall2 memval_lessdef bytes₁ bytes₂) :
+    ∃ n₂, storebytes m₂ b ofs bytes₂ = some n₂ ∧ «extends» n₁ n₂ :=
+  storebytes_within_extends hext hs₁ hbytes
+
+private theorem storebytes_unmapped_mem_inj {f : Val.Meminj}
+    {m₁ n₁ m₂ : Mem} {b : Block} {ofs : Int} {bytes : List Memval}
+    (hi : mem_inj f m₁ m₂) (hs : storebytes m₁ b ofs bytes = some n₁)
+    (hunmapped : f b = none) : mem_inj f n₁ m₂ := by
+  constructor
+  · intro b₁ b₂ d q k p hf hp
+    exact hi.mi_perm b₁ b₂ d q k p hf
+      (perm_storebytes_2 m₁ b ofs bytes n₁ hs b₁ q k p hp)
+  · intro b₁ b₂ d q sz p hf hsz hr
+    apply hi.mi_align b₁ b₂ d q sz p hf hsz
+    intro x hx
+    exact perm_storebytes_2 m₁ b ofs bytes n₁ hs b₁ x .Max p (hr x hx)
+  · intro b₁ q b₂ d hf hp
+    have hne : b₁ ≠ b := by
+      intro e
+      subst b₁
+      rw [hunmapped] at hf
+      contradiction
+    rw [storebytes_mem_contents m₁ b ofs bytes n₁ hs, PMap.gso b₁ b _ _ hne]
+    exact hi.mi_memval b₁ q b₂ d hf
+      (perm_storebytes_2 m₁ b ofs bytes n₁ hs b₁ q .Cur .Readable hp)
+
+theorem storebytes_unmapped_inject {f : Val.Meminj}
+    {m₁ n₁ m₂ : Mem} {b : Block} {ofs : Int} {bytes : List Memval}
+    (hinj : inject f m₁ m₂) (hs : storebytes m₁ b ofs bytes = some n₁)
+    (hunmapped : f b = none) : inject f n₁ m₂ := by
+  constructor
+  · exact storebytes_unmapped_mem_inj hinj.mi_inj hs hunmapped
+  · intro b' hnv
+    apply hinj.mi_freeblocks b'
+    intro hv
+    exact hnv (storebytes_valid_block_1 m₁ b ofs bytes n₁ hs b' hv)
+  · exact hinj.mi_mappedblocks
+  · intro a₁ a₁' d₁ a₂ a₂' d₂ q₁ q₂ hne hf₁ hf₂ hp₁ hp₂
+    exact hinj.mi_no_overlap a₁ a₁' d₁ a₂ a₂' d₂ q₁ q₂ hne hf₁ hf₂
+      (perm_storebytes_2 m₁ b ofs bytes n₁ hs _ _ _ _ hp₁)
+      (perm_storebytes_2 m₁ b ofs bytes n₁ hs _ _ _ _ hp₂)
+  · intro a a' d o hfa hp
+    apply hinj.mi_representable a a' d o hfa
+    rcases hp with hp | hp
+    · exact Or.inl (perm_storebytes_2 m₁ b ofs bytes n₁ hs _ _ _ _ hp)
+    · exact Or.inr (perm_storebytes_2 m₁ b ofs bytes n₁ hs _ _ _ _ hp)
+  · intro a q a' d k p hfa hp
+    rcases hinj.mi_perm_inv a q a' d k p hfa hp with hpold | hn
+    · exact Or.inl (perm_storebytes_1 m₁ b ofs bytes n₁ hs _ _ _ _ hpold)
+    · exact Or.inr fun hpnew => hn
+        (perm_storebytes_2 m₁ b ofs bytes n₁ hs _ _ _ _ hpnew)
+
+private theorem storebytes_outside_mem_inj {f : Val.Meminj}
+    {m₁ m₂ n₂ : Mem} {b : Block} {ofs : Int} {bytes : List Memval}
+    (hi : mem_inj f m₁ m₂)
+    (hout : ∀ b' delta q, f b' = some (b, delta) →
+      perm m₁ b' q .Cur .Readable →
+      ofs ≤ q + delta → q + delta < ofs + bytes.length → False)
+    (hs : storebytes m₂ b ofs bytes = some n₂) : mem_inj f m₁ n₂ := by
+  constructor
+  · intro b₁ b₂ d q k p hf hp
+    exact perm_storebytes_1 m₂ b ofs bytes n₂ hs b₂ (q + d) k p
+      (hi.mi_perm b₁ b₂ d q k p hf hp)
+  · exact hi.mi_align
+  · intro b₁ q b₂ d hf hp
+    rw [storebytes_mem_contents m₂ b ofs bytes n₂ hs, PMap.gsspec]
+    by_cases hb : b₂ = b
+    · simp only [if_pos hb]
+      subst b₂
+      rw [setN_outside]
+      · exact hi.mi_memval b₁ q b d hf hp
+      · by_cases hleft : q + d < ofs
+        · exact Or.inl hleft
+        · right
+          exact Classical.byContradiction fun hright =>
+            hout b₁ d q hf hp (by omega) (by omega)
+    · simp only [if_neg hb]
+      exact hi.mi_memval b₁ q b₂ d hf hp
+
+theorem storebytes_outside_inject {f : Val.Meminj}
+    {m₁ m₂ n₂ : Mem} {b : Block} {ofs : Int} {bytes : List Memval}
+    (hinj : inject f m₁ m₂)
+    (hs : storebytes m₂ b ofs bytes = some n₂)
+    (hout : ∀ b' delta q, f b' = some (b, delta) →
+      perm m₁ b' q .Cur .Readable →
+      ofs ≤ q + delta → q + delta < ofs + bytes.length → False) :
+    inject f m₁ n₂ := by
+  constructor
+  · exact storebytes_outside_mem_inj hinj.mi_inj hout hs
+  · exact hinj.mi_freeblocks
+  · intro a a' d hfa
+    exact storebytes_valid_block_1 m₂ b ofs bytes n₂ hs a'
+      (hinj.mi_mappedblocks a a' d hfa)
+  · exact hinj.mi_no_overlap
+  · exact hinj.mi_representable
+  · intro a q a' d k p hfa hp
+    exact hinj.mi_perm_inv a q a' d k p hfa
+      (perm_storebytes_2 m₂ b ofs bytes n₂ hs a' (q + d) k p hp)
+
+/-- Memory.v `Mem.storebytes_outside_extends`: a target-side byte store
+    outside every readable source location preserves memory extension. -/
+theorem storebytes_outside_extends {m₁ m₂ n₂ : Mem}
+    {b : Block} {ofs : Int} {bytes : List Memval}
+    (hext : «extends» m₁ m₂)
+    (hs : storebytes m₂ b ofs bytes = some n₂)
+    (hout : ∀ q, perm m₁ b q .Cur .Readable →
+      ofs ≤ q → q < ofs + bytes.length → False) :
+    «extends» m₁ n₂ := by
+  constructor
+  · rw [nextblock_storebytes m₂ b ofs bytes n₂ hs]
+    exact hext.mext_next
+  · apply storebytes_outside_mem_inj hext.mext_inj ?_ hs
+    intro b' delta q hf hp hlo hhi
+    simp [inject_id] at hf
+    obtain ⟨rfl, rfl⟩ := hf
+    exact hout q hp (by simpa using hlo) (by simpa using hhi)
+  · intro b' q k p hp
+    exact hext.mext_perm_inv b' q k p
+      (perm_storebytes_2 m₂ b ofs bytes n₂ hs b' q k p hp)
+
+theorem alloc_unchanged_on (P : Block → Int → Prop)
+    {m m' : Mem} {lo hi : Int} {b : Block} (ha : alloc m lo hi = (m', b)) :
+    unchanged_on P m m' := by
+  constructor
+  · rw [nextblock_alloc m lo hi m' b ha]
+    exact Pos.le_succ _
+  · intro b' q k p _ hv
+    constructor
+    · exact perm_alloc_1 m lo hi m' b ha b' q k p
+    · intro hp
+      exact perm_alloc_4 m lo hi m' b ha b' q k p hp
+        (valid_not_valid_diff m b' b hv (fresh_block_alloc m lo hi m' b ha))
+  · intro b' q _ hread
+    rw [alloc_contents m lo hi m' b ha, PMap.gsspec]
+    have hv := perm_valid_block m b' q .Cur .Readable hread
+    have hne : b' ≠ m.nextblock := Pos.lt_ne hv
+    simp only [if_neg hne]
+
+theorem alloc_right_mem_inj {f : Val.Meminj} {m₁ m₂ m₂' : Mem}
+    {lo hi : Int} {b₂ : Block} (hmi : mem_inj f m₁ m₂)
+    (ha : alloc m₂ lo hi = (m₂', b₂)) : mem_inj f m₁ m₂' := by
+  constructor
+  · intro b₁ b' d q k p hf hp
+    exact perm_alloc_1 m₂ lo hi m₂' b₂ ha b' (q + d) k p
+      (hmi.mi_perm b₁ b' d q k p hf hp)
+  · exact hmi.mi_align
+  · intro b₁ q b' d hf hp
+    have hp' := hmi.mi_perm b₁ b' d q .Cur .Readable hf hp
+    have hv := perm_valid_block m₂ b' (q + d) .Cur .Readable hp'
+    rw [alloc_contents m₂ lo hi m₂' b₂ ha, PMap.gsspec]
+    have hne : b' ≠ m₂.nextblock := Pos.lt_ne hv
+    simp only [if_neg hne]
+    exact hmi.mi_memval b₁ q b' d hf hp
+
+/-- Memory.v `Mem.alloc_right_inject`: allocating only in the target memory
+    preserves a complete injection. -/
+theorem alloc_right_inject {f : Val.Meminj} {m₁ m₂ m₂' : Mem}
+    {lo hi : Int} {b₂ : Block} (hinj : inject f m₁ m₂)
+    (ha : alloc m₂ lo hi = (m₂', b₂)) : inject f m₁ m₂' := by
+  constructor
+  · exact alloc_right_mem_inj hinj.mi_inj ha
+  · exact hinj.mi_freeblocks
+  · intro b b' d hf
+    exact valid_block_alloc m₂ lo hi m₂' b₂ ha b'
+      (hinj.mi_mappedblocks b b' d hf)
+  · exact hinj.mi_no_overlap
+  · exact hinj.mi_representable
+  · intro b q b' d k p hf hp
+    have hne : b' ≠ b₂ := by
+      intro e
+      subst b'
+      exact fresh_block_alloc m₂ lo hi m₂' b₂ ha
+        (hinj.mi_mappedblocks b b₂ d hf)
+    exact hinj.mi_perm_inv b q b' d k p hf
+      (perm_alloc_4 m₂ lo hi m₂' b₂ ha b' (q + d) k p hp hne)
+
+/-- Memory.v `Mem.inj_offset_aligned`. -/
+def inj_offset_aligned (delta size : Int) : Prop :=
+  min_safe_alignment size ∣ delta
+
+theorem alloc_left_unmapped_mem_inj {f : Val.Meminj} {m₁ m₁' m₂ : Mem}
+    {lo hi : Int} {b₁ : Block} (hmi : mem_inj f m₁ m₂)
+    (ha : alloc m₁ lo hi = (m₁', b₁)) (hunmapped : f b₁ = none) :
+    mem_inj f m₁' m₂ := by
+  constructor
+  · intro a₁ a₂ d q k p hf hp
+    by_cases e : a₁ = b₁
+    · subst a₁
+      rw [hunmapped] at hf
+      contradiction
+    · exact hmi.mi_perm a₁ a₂ d q k p hf
+        (perm_alloc_4 m₁ lo hi m₁' b₁ ha a₁ q k p hp e)
+  · intro a₁ a₂ d q sz p hf hsz hr
+    by_cases e : a₁ = b₁
+    · subst a₁
+      rw [hunmapped] at hf
+      contradiction
+    · apply hmi.mi_align a₁ a₂ d q sz p hf hsz
+      intro x hx
+      exact perm_alloc_4 m₁ lo hi m₁' b₁ ha a₁ x .Max p (hr x hx) e
+  · intro a₁ q a₂ d hf hp
+    rw [alloc_contents m₁ lo hi m₁' b₁ ha, PMap.gsspec]
+    by_cases e : a₁ = m₁.nextblock
+    · simp only [if_pos e]
+      exact .undef _
+    · simp only [if_neg e]
+      have enew : a₁ ≠ b₁ := by
+        rw [alloc_result m₁ lo hi m₁' b₁ ha]
+        exact e
+      exact hmi.mi_memval a₁ q a₂ d hf
+        (perm_alloc_4 m₁ lo hi m₁' b₁ ha a₁ q .Cur .Readable hp enew)
+
+/-- Memory.v `Mem.alloc_left_mapped_inj`: low-level injection preservation
+    when a fresh source block is immediately mapped into an existing target
+    block. -/
+private theorem alloc_left_mapped_mem_inj {f : Val.Meminj}
+    {m₁ m₁' m₂ : Mem} {lo hi : Int} {b₁ b₂ : Block} {delta : Int}
+    (hmi : mem_inj f m₁ m₂) (ha : alloc m₁ lo hi = (m₁', b₁))
+    (halign : inj_offset_aligned delta (hi - lo))
+    (hperm : ∀ ofs k p, lo ≤ ofs → ofs < hi →
+      perm m₂ b₂ (ofs + delta) k p)
+    (hfresh : f b₁ = some (b₂, delta)) : mem_inj f m₁' m₂ := by
+  constructor
+  · intro b b' d q k p hf hp
+    by_cases e : b = b₁
+    · subst b
+      have hpair : (b₂, delta) = (b', d) :=
+        Option.some.inj (hfresh.symm.trans hf)
+      have hb : b₂ = b' := congrArg Prod.fst hpair
+      have hd : delta = d := congrArg Prod.snd hpair
+      subst b'
+      subst d
+      have hr := perm_alloc_3 m₁ lo hi m₁' b₁ ha q k p hp
+      exact hperm q k p hr.1 hr.2
+    · exact hmi.mi_perm b b' d q k p hf
+        (perm_alloc_4 m₁ lo hi m₁' b₁ ha b q k p hp e)
+  · intro b b' d q sz p hf hsz hr
+    by_cases e : b = b₁
+    · subst b
+      have hpair : (b₂, delta) = (b', d) :=
+        Option.some.inj (hfresh.symm.trans hf)
+      have hd : delta = d := congrArg Prod.snd hpair
+      subst d
+      have hq := perm_alloc_3 m₁ lo hi m₁' b₁ ha q .Max p
+        (hr q (by omega))
+      have hlast := perm_alloc_3 m₁ lo hi m₁' b₁ ha
+        (q + sz - 1) .Max p (hr (q + sz - 1) (by omega))
+      have hszle : sz ≤ hi - lo := by omega
+      exact Int.dvd_trans (min_safe_alignment_mono sz (hi - lo) hszle) halign
+    · apply hmi.mi_align b b' d q sz p hf hsz
+      intro x hx
+      exact perm_alloc_4 m₁ lo hi m₁' b₁ ha b x .Max p (hr x hx) e
+  · intro b q b' d hf hp
+    rw [alloc_contents m₁ lo hi m₁' b₁ ha, PMap.gsspec]
+    by_cases e : b = m₁.nextblock
+    · simp only [if_pos e]
+      exact .undef _
+    · simp only [if_neg e]
+      exact hmi.mi_memval b q b' d hf
+        (perm_alloc_4 m₁ lo hi m₁' b₁ ha b q .Cur .Readable hp
+          (by rw [alloc_result m₁ lo hi m₁' b₁ ha]; exact e))
+
+private theorem alloc_left_mapped_zero_mem_inj {f : Val.Meminj}
+    {m₁ m₁' m₂ : Mem} {lo hi : Int} {b₁ b₂ : Block}
+    (hmi : mem_inj f m₁ m₂) (ha : alloc m₁ lo hi = (m₁', b₁))
+    (hperm : ∀ ofs k p, lo ≤ ofs → ofs < hi → perm m₂ b₂ ofs k p)
+    (hfresh : f b₁ = some (b₂, 0)) : mem_inj f m₁' m₂ := by
+  constructor
+  · intro b b' d q k p hf hp
+    by_cases e : b = b₁
+    · subst b
+      have heq : b' = b₂ ∧ d = 0 := by
+        have h : (b₂, 0) = (b', d) := by simpa [hfresh] using hf
+        exact ⟨(congrArg Prod.fst h).symm, (congrArg Prod.snd h).symm⟩
+      obtain ⟨rfl, rfl⟩ := heq
+      have hr := perm_alloc_3 m₁ lo hi m₁' b₁ ha q k p hp
+      simpa using hperm q k p hr.1 hr.2
+    · exact hmi.mi_perm b b' d q k p hf
+        (perm_alloc_4 m₁ lo hi m₁' b₁ ha b q k p hp e)
+  · intro b b' d q sz p hf hsz hr
+    by_cases e : b = b₁
+    · subst b
+      have heq : b' = b₂ ∧ d = 0 := by
+        have h : (b₂, 0) = (b', d) := by simpa [hfresh] using hf
+        exact ⟨(congrArg Prod.fst h).symm, (congrArg Prod.snd h).symm⟩
+      obtain ⟨rfl, rfl⟩ := heq
+      simp
+    · apply hmi.mi_align b b' d q sz p hf hsz
+      intro x hx
+      exact perm_alloc_4 m₁ lo hi m₁' b₁ ha b x .Max p (hr x hx) e
+  · intro b q b' d hf hp
+    rw [alloc_contents m₁ lo hi m₁' b₁ ha, PMap.gsspec]
+    by_cases e : b = m₁.nextblock
+    · simp only [if_pos e]
+      exact .undef _
+    · simp only [if_neg e]
+      exact hmi.mi_memval b q b' d hf
+        (perm_alloc_4 m₁ lo hi m₁' b₁ ha b q .Cur .Readable hp
+          (by rw [alloc_result m₁ lo hi m₁' b₁ ha]; exact e))
+
+theorem alloc_extends {m₁ m₂ m₁' : Mem} {lo₁ hi₁ lo₂ hi₂ : Int} {b : Block}
+    (hext : «extends» m₁ m₂) (ha₁ : alloc m₁ lo₁ hi₁ = (m₁', b))
+    (hlo : lo₂ ≤ lo₁) (hhi : hi₁ ≤ hi₂) :
+    ∃ m₂', alloc m₂ lo₂ hi₂ = (m₂', b) ∧ «extends» m₁' m₂' := by
+  cases ha₂ : alloc m₂ lo₂ hi₂ with
+  | mk m₂' b₂ =>
+    have hb : b₂ = b := by
+      rw [alloc_result m₂ lo₂ hi₂ m₂' b₂ ha₂,
+        alloc_result m₁ lo₁ hi₁ m₁' b ha₁]
+      exact hext.mext_next.symm
+    subst b₂
+    refine ⟨m₂', rfl, ?_⟩
+    constructor
+    · rw [nextblock_alloc m₁ lo₁ hi₁ m₁' b ha₁,
+        nextblock_alloc m₂ lo₂ hi₂ m₂' b ha₂, hext.mext_next]
+    · constructor
+      · intro a₁ a₂ d q k p hf hp
+        simp [inject_id] at hf
+        obtain ⟨rfl, rfl⟩ := hf
+        by_cases e : a₁ = b
+        · subst a₁
+          have hr := perm_alloc_3 m₁ lo₁ hi₁ m₁' b ha₁ q k p hp
+          simpa using perm_implies m₂' b q k .Freeable p
+            (perm_alloc_2 m₂ lo₂ hi₂ m₂' b ha₂ q k ⟨by omega, by omega⟩)
+            (.perm_F_any _)
+        · have hpold := perm_alloc_4 m₁ lo₁ hi₁ m₁' b ha₁ a₁ q k p hp e
+          have hpnew := perm_alloc_1 m₂ lo₂ hi₂ m₂' b ha₂ a₁ q k p
+            (perm_extends hext hpold)
+          simpa using hpnew
+      · intro a₁ a₂ d q sz p hf _ _
+        simp [inject_id] at hf
+        obtain ⟨rfl, rfl⟩ := hf
+        exact ⟨0, by simp⟩
+      · intro a₁ q a₂ d hf hp
+        simp [inject_id] at hf
+        obtain ⟨rfl, rfl⟩ := hf
+        rw [alloc_contents m₁ lo₁ hi₁ m₁' b ha₁,
+          alloc_contents m₂ lo₂ hi₂ m₂' b ha₂,
+          PMap.gsspec, PMap.gsspec]
+        by_cases e : a₁ = m₁.nextblock
+        · have e₂ : a₁ = m₂.nextblock := by rwa [← hext.mext_next]
+          simp only [if_pos e, if_pos e₂]
+          exact memval_lessdef_refl _
+        · have e₂ : a₁ ≠ m₂.nextblock := by rwa [← hext.mext_next]
+          simp only [if_neg e, if_neg e₂]
+          exact hext.mext_inj.mi_memval a₁ q a₁ 0 (by rfl)
+            (perm_alloc_4 m₁ lo₁ hi₁ m₁' b ha₁ a₁ q .Cur .Readable hp
+              (by rw [alloc_result m₁ lo₁ hi₁ m₁' b ha₁]; exact e))
+    · intro a q k p hp
+      by_cases e : a = b
+      · subst a
+        have ht := perm_alloc_3 m₂ lo₂ hi₂ m₂' b ha₂ q k p hp
+        by_cases hs : lo₁ ≤ q ∧ q < hi₁
+        · exact Or.inl (perm_implies m₁' b q k .Freeable p
+            (perm_alloc_2 m₁ lo₁ hi₁ m₁' b ha₁ q k hs) (.perm_F_any _))
+        · right
+          intro hnon
+          exact hs (perm_alloc_3 m₁ lo₁ hi₁ m₁' b ha₁ q .Max .Nonempty hnon)
+      · have hpold := perm_alloc_4 m₂ lo₂ hi₂ m₂' b ha₂ a q k p hp e
+        rcases hext.mext_perm_inv a q k p hpold with hp₁ | hn
+        · exact Or.inl (perm_alloc_1 m₁ lo₁ hi₁ m₁' b ha₁ a q k p hp₁)
+        · exact Or.inr fun hpnew => hn
+            (perm_alloc_4 m₁ lo₁ hi₁ m₁' b ha₁ a q .Max .Nonempty hpnew e)
+
+/-- `Memory.Mem.alloc_left_unmapped_inject`: a fresh source allocation can be
+    hidden by extending the injection with an unmapped entry. -/
+theorem alloc_left_unmapped_inject {f : Val.Meminj} {m₁ m₁' m₂ : Mem}
+    {lo hi : Int} {b₁ : Block} (hinj : inject f m₁ m₂)
+    (ha : alloc m₁ lo hi = (m₁', b₁)) :
+    ∃ f', inject f' m₁' m₂ ∧ inject_incr f f' ∧ f' b₁ = none ∧
+      ∀ b, b ≠ b₁ → f' b = f b := by
+  let f' : Val.Meminj := fun b => if b = b₁ then none else f b
+  have hbnone : f b₁ = none :=
+    hinj.mi_freeblocks b₁ (fresh_block_alloc m₁ lo hi m₁' b₁ ha)
+  have hincr : inject_incr f f' := by
+    intro b b' d hf
+    have hne : b ≠ b₁ := by
+      intro e
+      subst b
+      rw [hbnone] at hf
+      contradiction
+    simp [f', hne, hf]
+  have hmi0 : mem_inj f' m₁ m₂ := by
+    constructor
+    · intro b b' d q k p hf hp
+      by_cases e : b = b₁
+      · subst b
+        simp [f'] at hf
+      · exact hinj.mi_inj.mi_perm b b' d q k p (by simpa [f', e] using hf) hp
+    · intro b b' d q sz p hf hsz hr
+      by_cases e : b = b₁
+      · subst b
+        simp [f'] at hf
+      · exact hinj.mi_inj.mi_align b b' d q sz p (by simpa [f', e] using hf) hsz hr
+    · intro b q b' d hf hp
+      by_cases e : b = b₁
+      · subst b
+        simp [f'] at hf
+      · apply memval_inject_incr f f' _ _
+        · exact hinj.mi_inj.mi_memval b q b' d (by simpa [f', e] using hf) hp
+        · exact hincr
+  have hmi := alloc_left_unmapped_mem_inj hmi0 ha (by simp [f'])
+  refine ⟨f', ?_, hincr, by simp [f'], ?_⟩
+  · constructor
+    · exact hmi
+    · intro b hnv
+      by_cases e : b = b₁
+      · simp [f', e]
+      · have hnold : ¬ valid_block m₁ b := by
+          intro hv
+          exact hnv (valid_block_alloc m₁ lo hi m₁' b₁ ha b hv)
+        simpa [f', e] using hinj.mi_freeblocks b hnold
+    · intro b b' d hf
+      by_cases e : b = b₁
+      · subst b
+        simp [f'] at hf
+      · exact hinj.mi_mappedblocks b b' d (by simpa [f', e] using hf)
+    · intro a₁ a₁' d₁ a₂ a₂' d₂ q₁ q₂ hne hf₁ hf₂ hp₁ hp₂
+      have e₁ : a₁ ≠ b₁ := by
+        intro e
+        subst a₁
+        simp [f'] at hf₁
+      have e₂ : a₂ ≠ b₁ := by
+        intro e
+        subst a₂
+        simp [f'] at hf₂
+      exact hinj.mi_no_overlap a₁ a₁' d₁ a₂ a₂' d₂ q₁ q₂ hne
+        (by simpa [f', e₁] using hf₁) (by simpa [f', e₂] using hf₂)
+        (perm_alloc_4 m₁ lo hi m₁' b₁ ha a₁ q₁ .Max .Nonempty hp₁ e₁)
+        (perm_alloc_4 m₁ lo hi m₁' b₁ ha a₂ q₂ .Max .Nonempty hp₂ e₂)
+    · intro b b' d ofs hf hp
+      have e : b ≠ b₁ := by
+        intro e
+        subst b
+        simp [f'] at hf
+      apply hinj.mi_representable b b' d ofs (by simpa [f', e] using hf)
+      rcases hp with hp | hp
+      · exact Or.inl (perm_alloc_4 m₁ lo hi m₁' b₁ ha b _ .Max .Nonempty hp e)
+      · exact Or.inr (perm_alloc_4 m₁ lo hi m₁' b₁ ha b _ .Max .Nonempty hp e)
+    · intro b q b' d k p hf hp
+      have e : b ≠ b₁ := by
+        intro e
+        subst b
+        simp [f'] at hf
+      rcases hinj.mi_perm_inv b q b' d k p (by simpa [f', e] using hf) hp with hpold | hn
+      · exact Or.inl (perm_alloc_1 m₁ lo hi m₁' b₁ ha b q k p hpold)
+      · exact Or.inr fun hpnew => hn
+          (perm_alloc_4 m₁ lo hi m₁' b₁ ha b q .Max .Nonempty hpnew e)
+  · intro b hne
+    simp [f', hne]
+
+/-- Memory.v `Mem.alloc_left_mapped_inject`: extend an injection by mapping a
+    fresh source allocation into a suitably prepared region of an existing
+    target block. -/
+theorem alloc_left_mapped_inject {f : Val.Meminj} {m₁ m₁' m₂ : Mem}
+    {lo hi : Int} {b₁ b₂ : Block} {delta : Int}
+    (hinj : inject f m₁ m₂) (ha : alloc m₁ lo hi = (m₁', b₁))
+    (hb₂ : valid_block m₂ b₂)
+    (hdelta : 0 ≤ delta ∧ delta ≤ POfs.max_unsigned)
+    (htarget : ∀ ofs k p, perm m₂ b₂ ofs k p →
+      delta = 0 ∨ (0 ≤ ofs ∧ ofs < POfs.max_unsigned))
+    (hperm : ∀ ofs k p, lo ≤ ofs → ofs < hi →
+      perm m₂ b₂ (ofs + delta) k p)
+    (halign : inj_offset_aligned delta (hi - lo))
+    (hno : ∀ b delta' ofs k p, f b = some (b₂, delta') →
+      perm m₁ b ofs k p → lo + delta ≤ ofs + delta' →
+      ofs + delta' < hi + delta → False) :
+    ∃ f', inject f' m₁' m₂ ∧ inject_incr f f' ∧
+      f' b₁ = some (b₂, delta) ∧ ∀ b, b ≠ b₁ → f' b = f b := by
+  let f' : Val.Meminj := fun b =>
+    if b = b₁ then some (b₂, delta) else f b
+  have hbnone : f b₁ = none :=
+    hinj.mi_freeblocks b₁ (fresh_block_alloc m₁ lo hi m₁' b₁ ha)
+  have hincr : inject_incr f f' := by
+    intro b b' d hf
+    have hne : b ≠ b₁ := by
+      intro e
+      subst b
+      rw [hbnone] at hf
+      contradiction
+    simp [f', hne, hf]
+  have hmi0 : mem_inj f' m₁ m₂ := by
+    constructor
+    · intro b b' d q k p hf hp
+      have hne : b ≠ b₁ := by
+        intro e
+        subst b
+        exact (fresh_block_alloc m₁ lo hi m₁' b₁ ha)
+          (perm_valid_block m₁ b₁ q k p hp)
+      exact hinj.mi_inj.mi_perm b b' d q k p
+        (by simpa [f', hne] using hf) hp
+    · intro b b' d q sz p hf hsz hr
+      have hne : b ≠ b₁ := by
+        intro e
+        subst b
+        exact (fresh_block_alloc m₁ lo hi m₁' b₁ ha)
+          (perm_valid_block m₁ b₁ q .Max p (hr q (by omega)))
+      exact hinj.mi_inj.mi_align b b' d q sz p
+        (by simpa [f', hne] using hf) hsz hr
+    · intro b q b' d hf hp
+      have hne : b ≠ b₁ := by
+        intro e
+        subst b
+        exact (fresh_block_alloc m₁ lo hi m₁' b₁ ha)
+          (perm_valid_block m₁ b₁ q .Cur .Readable hp)
+      exact memval_inject_incr f f' _ _
+        (hinj.mi_inj.mi_memval b q b' d (by simpa [f', hne] using hf) hp)
+        hincr
+  have hmif : mem_inj f' m₁' m₂ :=
+    alloc_left_mapped_mem_inj hmi0 ha halign hperm (by simp [f'])
+  refine ⟨f', ?_, hincr, by simp [f'], ?_⟩
+  · constructor
+    · exact hmif
+    · intro b hnv
+      by_cases e : b = b₁
+      · subst b
+        exact absurd (valid_new_block m₁ lo hi m₁' b₁ ha) hnv
+      · have hnold : ¬ valid_block m₁ b := by
+          intro hv
+          exact hnv (valid_block_alloc m₁ lo hi m₁' b₁ ha b hv)
+        simpa [f', e] using hinj.mi_freeblocks b hnold
+    · intro b b' d hf
+      by_cases e : b = b₁
+      · subst b
+        have hpair : (b₂, delta) = (b', d) := by simpa [f'] using hf
+        have heq : b' = b₂ := (congrArg Prod.fst hpair).symm
+        subst b'
+        exact hb₂
+      · exact hinj.mi_mappedblocks b b' d (by simpa [f', e] using hf)
+    · intro a₁ a₁' d₁ a₂ a₂' d₂ q₁ q₂ hne hf₁ hf₂ hp₁ hp₂
+      by_cases e₁ : a₁ = b₁
+      · by_cases e₂ : a₂ = b₁
+        · exact absurd (e₁.trans e₂.symm) hne
+        · subst a₁
+          have hpRange := perm_alloc_3 m₁ lo hi m₁' b₁ ha q₁
+            .Max .Nonempty hp₁
+          have hpair : (b₂, delta) = (a₁', d₁) := by
+            simpa [f'] using hf₁
+          have ha' : a₁' = b₂ := (congrArg Prod.fst hpair).symm
+          have hd : d₁ = delta := (congrArg Prod.snd hpair).symm
+          subst a₁'
+          subst d₁
+          have hf₂old : f a₂ = some (a₂', d₂) := by
+            simpa [f', e₂] using hf₂
+          by_cases ht : b₂ = a₂'
+          · subst a₂'
+            right
+            intro hoff
+            exact hno a₂ d₂ q₂ .Max .Nonempty hf₂old
+              (perm_alloc_4 m₁ lo hi m₁' b₁ ha a₂ q₂
+                .Max .Nonempty hp₂ e₂) (by omega) (by omega)
+          · exact Or.inl ht
+      · by_cases e₂ : a₂ = b₁
+        · subst a₂
+          have hpRange := perm_alloc_3 m₁ lo hi m₁' b₁ ha q₂
+            .Max .Nonempty hp₂
+          have hpair : (b₂, delta) = (a₂', d₂) := by
+            simpa [f'] using hf₂
+          have ha' : a₂' = b₂ := (congrArg Prod.fst hpair).symm
+          have hd : d₂ = delta := (congrArg Prod.snd hpair).symm
+          subst a₂'
+          subst d₂
+          have hf₁old : f a₁ = some (a₁', d₁) := by
+            simpa [f', e₁] using hf₁
+          by_cases ht : a₁' = b₂
+          · subst a₁'
+            right
+            intro hoff
+            exact hno a₁ d₁ q₁ .Max .Nonempty hf₁old
+              (perm_alloc_4 m₁ lo hi m₁' b₁ ha a₁ q₁
+                .Max .Nonempty hp₁ e₁) (by omega) (by omega)
+          · exact Or.inl ht
+        · exact hinj.mi_no_overlap a₁ a₁' d₁ a₂ a₂' d₂ q₁ q₂ hne
+            (by simpa [f', e₁] using hf₁) (by simpa [f', e₂] using hf₂)
+            (perm_alloc_4 m₁ lo hi m₁' b₁ ha a₁ q₁ .Max .Nonempty hp₁ e₁)
+            (perm_alloc_4 m₁ lo hi m₁' b₁ ha a₂ q₂ .Max .Nonempty hp₂ e₂)
+    · intro b b' d ofs hf hp
+      by_cases e : b = b₁
+      · subst b
+        have hpair : (b₂, delta) = (b', d) := by simpa [f'] using hf
+        have hb' : b' = b₂ := (congrArg Prod.fst hpair).symm
+        have hd : d = delta := (congrArg Prod.snd hpair).symm
+        subst b'
+        subst d
+        rcases hp with hp | hp
+        · have hr := perm_alloc_3 m₁ lo hi m₁' b₁ ha _ .Max .Nonempty hp
+          have ht := htarget _ .Max .Nonempty (hperm _ .Max .Nonempty hr.1 hr.2)
+          have hu : 0 ≤ POfs.unsigned ofs ∧
+              POfs.unsigned ofs ≤ POfs.max_unsigned :=
+            I64.unsigned_range_2 ofs
+          rcases ht with rfl | ht <;> omega
+        · have hr := perm_alloc_3 m₁ lo hi m₁' b₁ ha _ .Max .Nonempty hp
+          have ht := htarget _ .Max .Nonempty (hperm _ .Max .Nonempty hr.1 hr.2)
+          have hu : 0 ≤ POfs.unsigned ofs ∧
+              POfs.unsigned ofs ≤ POfs.max_unsigned :=
+            I64.unsigned_range_2 ofs
+          rcases ht with rfl | ht <;> omega
+      · apply hinj.mi_representable b b' d ofs (by simpa [f', e] using hf)
+        rcases hp with hp | hp
+        · exact Or.inl (perm_alloc_4 m₁ lo hi m₁' b₁ ha b _ .Max .Nonempty hp e)
+        · exact Or.inr (perm_alloc_4 m₁ lo hi m₁' b₁ ha b _ .Max .Nonempty hp e)
+    · intro b q b' d k p hf hp
+      by_cases e : b = b₁
+      · subst b
+        by_cases hr : lo ≤ q ∧ q < hi
+        · exact Or.inl (perm_implies m₁' b₁ q k .Freeable p
+            (perm_alloc_2 m₁ lo hi m₁' b₁ ha q k hr) (.perm_F_any _))
+        · exact Or.inr fun hpnew => hr
+            (perm_alloc_3 m₁ lo hi m₁' b₁ ha q .Max .Nonempty hpnew)
+      · rcases hinj.mi_perm_inv b q b' d k p (by simpa [f', e] using hf) hp with
+          hpold | hn
+        · exact Or.inl (perm_alloc_1 m₁ lo hi m₁' b₁ ha b q k p hpold)
+        · exact Or.inr fun hpnew => hn
+            (perm_alloc_4 m₁ lo hi m₁' b₁ ha b q .Max .Nonempty hpnew e)
+  · intro b hne
+    simp [f', hne]
+
+/-- `Memory.Mem.alloc_parallel_inject`: allocate related blocks in parallel,
+    mapping the fresh source block to the fresh target block at offset zero. -/
+theorem alloc_parallel_inject {f : Val.Meminj} {m₁ m₂ m₁' : Mem}
+    {lo₁ hi₁ lo₂ hi₂ : Int} {b₁ : Block} (hinj : inject f m₁ m₂)
+    (ha₁ : alloc m₁ lo₁ hi₁ = (m₁', b₁)) (hlo : lo₂ ≤ lo₁)
+    (hhi : hi₁ ≤ hi₂) :
+    ∃ f' m₂' b₂, alloc m₂ lo₂ hi₂ = (m₂', b₂) ∧
+      inject f' m₁' m₂' ∧ inject_incr f f' ∧
+      f' b₁ = some (b₂, 0) ∧ ∀ b, b ≠ b₁ → f' b = f b := by
+  cases ha₂ : alloc m₂ lo₂ hi₂ with
+  | mk m₂' b₂ =>
+    let f' : Val.Meminj := fun b => if b = b₁ then some (b₂, 0) else f b
+    have hbnone : f b₁ = none :=
+      hinj.mi_freeblocks b₁ (fresh_block_alloc m₁ lo₁ hi₁ m₁' b₁ ha₁)
+    have hincr : inject_incr f f' := by
+      intro b b' d hf
+      have hne : b ≠ b₁ := by
+        intro e
+        subst b
+        rw [hbnone] at hf
+        contradiction
+      simp [f', hne, hf]
+    have hmi0 : mem_inj f' m₁ m₂ := by
+      constructor
+      · intro b b' d q k p hf hp
+        have hne : b ≠ b₁ := by
+          intro e
+          subst b
+          exact (fresh_block_alloc m₁ lo₁ hi₁ m₁' b₁ ha₁)
+            (perm_valid_block m₁ b₁ q k p hp)
+        exact hinj.mi_inj.mi_perm b b' d q k p (by simpa [f', hne] using hf) hp
+      · intro b b' d q sz p hf hsz hr
+        have hne : b ≠ b₁ := by
+          intro e
+          subst b
+          exact (fresh_block_alloc m₁ lo₁ hi₁ m₁' b₁ ha₁)
+            (perm_valid_block m₁ b₁ q .Max p (hr q (by omega)))
+        exact hinj.mi_inj.mi_align b b' d q sz p (by simpa [f', hne] using hf) hsz hr
+      · intro b q b' d hf hp
+        have hne : b ≠ b₁ := by
+          intro e
+          subst b
+          exact (fresh_block_alloc m₁ lo₁ hi₁ m₁' b₁ ha₁)
+            (perm_valid_block m₁ b₁ q .Cur .Readable hp)
+        exact memval_inject_incr f f' _ _
+          (hinj.mi_inj.mi_memval b q b' d (by simpa [f', hne] using hf) hp) hincr
+    have hmir := alloc_right_mem_inj hmi0 ha₂
+    have hmif : mem_inj f' m₁' m₂' :=
+      alloc_left_mapped_zero_mem_inj hmir ha₁
+        (fun ofs k p hl hh => perm_implies m₂' b₂ ofs k .Freeable p
+          (perm_alloc_2 m₂ lo₂ hi₂ m₂' b₂ ha₂ ofs k ⟨by omega, by omega⟩)
+          (.perm_F_any _)) (by simp [f'])
+    refine ⟨f', m₂', b₂, rfl, ?_, hincr, by simp [f'], ?_⟩
+    · constructor
+      · exact hmif
+      · intro b hnv
+        by_cases e : b = b₁
+        · subst b
+          exact absurd (valid_new_block m₁ lo₁ hi₁ m₁' b₁ ha₁) hnv
+        · have hnold : ¬ valid_block m₁ b := by
+            intro hv
+            exact hnv (valid_block_alloc m₁ lo₁ hi₁ m₁' b₁ ha₁ b hv)
+          simpa [f', e] using hinj.mi_freeblocks b hnold
+      · intro b b' d hf
+        by_cases e : b = b₁
+        · subst b
+          have hpair : (b₂, 0) = (b', d) := by simpa [f'] using hf
+          have heq : b' = b₂ := (congrArg Prod.fst hpair).symm
+          subst b'
+          exact valid_new_block m₂ lo₂ hi₂ m₂' b₂ ha₂
+        · exact valid_block_alloc m₂ lo₂ hi₂ m₂' b₂ ha₂ b'
+            (hinj.mi_mappedblocks b b' d (by simpa [f', e] using hf))
+      · intro a₁ a₁' d₁ a₂ a₂' d₂ q₁ q₂ hne hf₁ hf₂ hp₁ hp₂
+        by_cases e₁ : a₁ = b₁
+        · subst a₁
+          have hpair₁ : (b₂, 0) = (a₁', d₁) := by simpa [f'] using hf₁
+          have hm₁ : a₁' = b₂ := (congrArg Prod.fst hpair₁).symm
+          subst a₁'
+          have e₂ : a₂ ≠ b₁ := hne.symm
+          have hv := hinj.mi_mappedblocks a₂ a₂' d₂ (by simpa [f', e₂] using hf₂)
+          have ht : a₂' ≠ b₂ := valid_not_valid_diff m₂ a₂' b₂ hv
+            (fresh_block_alloc m₂ lo₂ hi₂ m₂' b₂ ha₂)
+          exact Or.inl ht.symm
+        · by_cases e₂ : a₂ = b₁
+          · subst a₂
+            have hpair₂ : (b₂, 0) = (a₂', d₂) := by simpa [f'] using hf₂
+            have hm₂ : a₂' = b₂ := (congrArg Prod.fst hpair₂).symm
+            subst a₂'
+            have hv := hinj.mi_mappedblocks a₁ a₁' d₁ (by simpa [f', e₁] using hf₁)
+            have ht : a₁' ≠ b₂ := valid_not_valid_diff m₂ a₁' b₂ hv
+              (fresh_block_alloc m₂ lo₂ hi₂ m₂' b₂ ha₂)
+            exact Or.inl ht
+          · exact hinj.mi_no_overlap a₁ a₁' d₁ a₂ a₂' d₂ q₁ q₂ hne
+              (by simpa [f', e₁] using hf₁) (by simpa [f', e₂] using hf₂)
+              (perm_alloc_4 m₁ lo₁ hi₁ m₁' b₁ ha₁ a₁ q₁ .Max .Nonempty hp₁ e₁)
+              (perm_alloc_4 m₁ lo₁ hi₁ m₁' b₁ ha₁ a₂ q₂ .Max .Nonempty hp₂ e₂)
+      · intro b b' d ofs hf hp
+        by_cases e : b = b₁
+        · subst b
+          have hpair : (b₂, 0) = (b', d) := by simpa [f'] using hf
+          have hd : d = 0 := (congrArg Prod.snd hpair).symm
+          subst d
+          have hu := I64.unsigned_range_2 ofs
+          simp only [POfs.unsigned, POfs.max_unsigned]
+          omega
+        · apply hinj.mi_representable b b' d ofs (by simpa [f', e] using hf)
+          rcases hp with hp | hp
+          · exact Or.inl (perm_alloc_4 m₁ lo₁ hi₁ m₁' b₁ ha₁ b _ .Max .Nonempty hp e)
+          · exact Or.inr (perm_alloc_4 m₁ lo₁ hi₁ m₁' b₁ ha₁ b _ .Max .Nonempty hp e)
+      · intro b q b' d k p hf hp
+        by_cases e : b = b₁
+        · subst b
+          have hpair : (b₂, 0) = (b', d) := by simpa [f'] using hf
+          have hd : d = 0 := (congrArg Prod.snd hpair).symm
+          subst d
+          by_cases hr : lo₁ ≤ q ∧ q < hi₁
+          · exact Or.inl (perm_implies m₁' b₁ q k .Freeable p
+              (perm_alloc_2 m₁ lo₁ hi₁ m₁' b₁ ha₁ q k hr) (.perm_F_any _))
+          · exact Or.inr fun hpn => hr
+              (perm_alloc_3 m₁ lo₁ hi₁ m₁' b₁ ha₁ q .Max .Nonempty hpn)
+        · have hfold : f b = some (b', d) := by simpa [f', e] using hf
+          have htne : b' ≠ b₂ := valid_not_valid_diff m₂ b' b₂
+            (hinj.mi_mappedblocks b b' d hfold)
+            (fresh_block_alloc m₂ lo₂ hi₂ m₂' b₂ ha₂)
+          have hpold := perm_alloc_4 m₂ lo₂ hi₂ m₂' b₂ ha₂ b' (q + d) k p hp htne
+          rcases hinj.mi_perm_inv b q b' d k p hfold hpold with hs | hn
+          · exact Or.inl (perm_alloc_1 m₁ lo₁ hi₁ m₁' b₁ ha₁ b q k p hs)
+          · exact Or.inr fun hpnew => hn
+              (perm_alloc_4 m₁ lo₁ hi₁ m₁' b₁ ha₁ b q .Max .Nonempty hpnew e)
+    · intro b hne
+      simp [f', hne]
+
+private theorem free_left_mem_inj {f : Val.Meminj} {m₁ m₁' m₂ : Mem}
+    {b : Block} {lo hi : Int} (hmi : mem_inj f m₁ m₂)
+    (hfree : free m₁ b lo hi = some m₁') : mem_inj f m₁' m₂ := by
+  constructor
+  · intro b₁ b₂ d ofs k p hf hp
+    exact hmi.mi_perm b₁ b₂ d ofs k p hf
+      (perm_free_3 m₁ b lo hi m₁' hfree b₁ ofs k p hp)
+  · intro b₁ b₂ d ofs sz p hf hsz hr
+    apply hmi.mi_align b₁ b₂ d ofs sz p hf hsz
+    intro q hq
+    exact perm_free_3 m₁ b lo hi m₁' hfree b₁ q .Max p (hr q hq)
+  · intro b₁ ofs b₂ d hf hp
+    rw [free_contents m₁ b lo hi m₁' hfree]
+    exact hmi.mi_memval b₁ ofs b₂ d hf
+      (perm_free_3 m₁ b lo hi m₁' hfree b₁ ofs .Cur .Readable hp)
+
+/-- `Memory.Mem.free_left_inject`: freeing source permissions preserves a
+    complete injection into the unchanged target memory. -/
+theorem free_left_inject {f : Val.Meminj} {m₁ m₁' m₂ : Mem}
+    {b : Block} {lo hi : Int} (hinj : inject f m₁ m₂)
+    (hfree : free m₁ b lo hi = some m₁') : inject f m₁' m₂ := by
+  constructor
+  · exact free_left_mem_inj hinj.mi_inj hfree
+  · intro b' hnv
+    exact hinj.mi_freeblocks b' fun hv =>
+      hnv (valid_block_free_1 m₁ b lo hi m₁' hfree b' hv)
+  · exact hinj.mi_mappedblocks
+  · intro b₁ b₁' d₁ b₂ b₂' d₂ q₁ q₂ hne hf₁ hf₂ hp₁ hp₂
+    exact hinj.mi_no_overlap b₁ b₁' d₁ b₂ b₂' d₂ q₁ q₂ hne hf₁ hf₂
+      (perm_free_3 m₁ b lo hi m₁' hfree b₁ q₁ .Max .Nonempty hp₁)
+      (perm_free_3 m₁ b lo hi m₁' hfree b₂ q₂ .Max .Nonempty hp₂)
+  · intro b₁ b₂ d ofs hf hp
+    apply hinj.mi_representable b₁ b₂ d ofs hf
+    rcases hp with hp | hp
+    · exact Or.inl (perm_free_3 m₁ b lo hi m₁' hfree b₁ _ .Max .Nonempty hp)
+    · exact Or.inr (perm_free_3 m₁ b lo hi m₁' hfree b₁ _ .Max .Nonempty hp)
+  · intro b₁ ofs b₂ d k p hf hp
+    rcases hinj.mi_perm_inv b₁ ofs b₂ d k p hf hp with hs | hn
+    · by_cases heq : b₁ = b ∧ lo ≤ ofs ∧ ofs < hi
+      · right
+        intro hnew
+        exact perm_free_2 m₁ b lo hi m₁' hfree ofs .Max .Nonempty heq.2
+          (heq.1 ▸ hnew)
+      · left
+        apply perm_free_1 m₁ b lo hi m₁' hfree b₁ ofs k p
+        · by_cases hb : b₁ = b
+          · right
+            have : ¬ (lo ≤ ofs ∧ ofs < hi) := fun hr => heq ⟨hb, hr⟩
+            omega
+          · exact Or.inl hb
+        · exact hs
+    · exact Or.inr fun hnew => hn
+        (perm_free_3 m₁ b lo hi m₁' hfree b₁ ofs .Max .Nonempty hnew)
+
+/-- `Memory.Mem.free_list_left_inject`. -/
+theorem free_list_left_inject {f : Val.Meminj} {m₁ m₁' m₂ : Mem}
+    {l : List (Block × Int × Int)} (hinj : inject f m₁ m₂)
+    (hfree : free_list m₁ l = some m₁') : inject f m₁' m₂ := by
+  induction l generalizing m₁ with
+  | nil =>
+      simp [free_list] at hfree
+      subst m₁'
+      exact hinj
+  | cons x xs ih =>
+      rcases x with ⟨b, lo, hi⟩
+      simp only [free_list] at hfree
+      cases hf : free m₁ b lo hi with
+      | none => simp [hf] at hfree
+      | some m =>
+          exact ih (free_left_inject hinj hf) (by simpa [hf] using hfree)
+
+/-- `Memory.Mem.perm_free_list`. -/
+theorem perm_free_list {m m' : Mem} {l : List (Block × Int × Int)}
+    {b : Block} {ofs : Int} {k : PermKind} {p : Permission}
+    (hfree : free_list m l = some m') (hp : perm m' b ofs k p) :
+    perm m b ofs k p ∧
+      ∀ lo hi, (b, lo, hi) ∈ l → lo ≤ ofs → ofs < hi → False := by
+  induction l generalizing m with
+  | nil =>
+      simp [free_list] at hfree
+      subst m'
+      exact ⟨hp, by simp⟩
+  | cons x xs ih =>
+      rcases x with ⟨b₁, lo₁, hi₁⟩
+      simp only [free_list] at hfree
+      cases hf : free m b₁ lo₁ hi₁ with
+      | none => simp [hf] at hfree
+      | some m₁ =>
+          obtain ⟨hp₁, hout⟩ := ih (by simpa [hf] using hfree)
+          refine ⟨perm_free_3 m b₁ lo₁ hi₁ m₁ hf b ofs k p hp₁, ?_⟩
+          intro lo hi hmem hlo hhi
+          simp only [List.mem_cons] at hmem
+          rcases hmem with heq | htail
+          · cases heq
+            exact perm_free_2 m _ _ _ m₁ hf ofs k p ⟨hlo, hhi⟩ hp₁
+          · exact hout lo hi htail hlo hhi
+
+private theorem free_right_mem_inj {f : Val.Meminj} {m₁ m₂ m₂' : Mem}
+    {b : Block} {lo hi : Int} (hmi : mem_inj f m₁ m₂)
+    (hfree : free m₂ b lo hi = some m₂')
+    (hout : ∀ b₁ d ofs k p, f b₁ = some (b, d) → perm m₁ b₁ ofs k p →
+      lo ≤ ofs + d → ofs + d < hi → False) : mem_inj f m₁ m₂' := by
+  constructor
+  · intro b₁ b₂ d ofs k p hf hp
+    apply perm_free_1 m₂ b lo hi m₂' hfree b₂ (ofs + d) k p
+    · by_cases heq : b₂ = b
+      · subst b₂
+        right
+        by_cases hr : lo ≤ ofs + d ∧ ofs + d < hi
+        · exact (hout b₁ d ofs k p hf hp hr.1 hr.2).elim
+        · omega
+      · exact Or.inl heq
+    · exact hmi.mi_perm b₁ b₂ d ofs k p hf hp
+  · exact hmi.mi_align
+  · intro b₁ ofs b₂ d hf hp
+    rw [free_contents m₂ b lo hi m₂' hfree]
+    exact hmi.mi_memval b₁ ofs b₂ d hf hp
+
+/-- `Memory.Mem.free_right_inject`: a target free disjoint from every mapped
+    readable source location preserves injection. -/
+theorem free_right_inject {f : Val.Meminj} {m₁ m₂ m₂' : Mem}
+    {b : Block} {lo hi : Int} (hinj : inject f m₁ m₂)
+    (hfree : free m₂ b lo hi = some m₂')
+    (hout : ∀ b₁ d ofs k p, f b₁ = some (b, d) → perm m₁ b₁ ofs k p →
+      lo ≤ ofs + d → ofs + d < hi → False) : inject f m₁ m₂' := by
+  constructor
+  · exact free_right_mem_inj hinj.mi_inj hfree hout
+  · exact hinj.mi_freeblocks
+  · intro b₁ b₂ d hf
+    exact valid_block_free_1 m₂ b lo hi m₂' hfree b₂
+      (hinj.mi_mappedblocks b₁ b₂ d hf)
+  · exact hinj.mi_no_overlap
+  · exact hinj.mi_representable
+  · intro b₁ ofs b₂ d k p hf hp
+    exact hinj.mi_perm_inv b₁ ofs b₂ d k p hf
+      (perm_free_3 m₂ b lo hi m₂' hfree b₂ (ofs + d) k p hp)
+
+/-- `Memory.Mem.free_inject`: free a list of source ranges and a target range
+    that is covered by those source frees. -/
+theorem free_inject {f : Val.Meminj} {m₁ m₁' m₂ m₂' : Mem}
+    {l : List (Block × Int × Int)} {b : Block} {lo hi : Int}
+    (hinj : inject f m₁ m₂) (hfree₁ : free_list m₁ l = some m₁')
+    (hfree₂ : free m₂ b lo hi = some m₂')
+    (hcover : ∀ b₁ d ofs k p, f b₁ = some (b, d) →
+      perm m₁ b₁ ofs k p → lo ≤ ofs + d → ofs + d < hi →
+      ∃ lo₁ hi₁, (b₁, lo₁, hi₁) ∈ l ∧ lo₁ ≤ ofs ∧ ofs < hi₁) :
+    inject f m₁' m₂' := by
+  apply free_right_inject (free_list_left_inject hinj hfree₁) hfree₂
+  intro b₁ d ofs k p hf hp hlo hhi
+  obtain ⟨hpold, hout⟩ := perm_free_list hfree₁ hp
+  obtain ⟨lo₁, hi₁, hmem, hr₁⟩ := hcover b₁ d ofs k p hf hpold hlo hhi
+  exact hout lo₁ hi₁ hmem hr₁.1 hr₁.2
+
+/-- `Memory.Mem.free_parallel_inject`. -/
+theorem free_parallel_inject {f : Val.Meminj} {m₁ m₁' m₂ : Mem}
+    {b b' : Block} {lo hi d : Int} (hinj : inject f m₁ m₂)
+    (hfree₁ : free m₁ b lo hi = some m₁') (hf : f b = some (b', d)) :
+    ∃ m₂', free m₂ b' (lo + d) (hi + d) = some m₂' ∧ inject f m₁' m₂' := by
+  have hr₂ : range_perm m₂ b' (lo + d) (hi + d) .Cur .Freeable := by
+    intro ofs hofs
+    have hs := free_range_perm m₁ b lo hi m₁' hfree₁ (ofs - d) (by omega)
+    have ht := hinj.mi_inj.mi_perm b b' d (ofs - d) .Cur .Freeable hf hs
+    have heq : ofs - d + d = ofs := by omega
+    rwa [heq] at ht
+  obtain ⟨m₂', hfree₂⟩ := range_perm_free m₂ b' (lo + d) (hi + d) hr₂
+  refine ⟨m₂', hfree₂, ?_⟩
+  apply free_inject hinj (l := [(b, lo, hi)]) (by simp [free_list, hfree₁]) hfree₂
+  intro b₁ d₁ ofs k p hf₁ hp hlo hhi
+  by_cases heq : b₁ = b
+  · subst b₁
+    have hpair : (b', d) = (b', d₁) := Option.some.inj (hf.symm.trans hf₁)
+    have hd : d₁ = d := (congrArg Prod.snd hpair).symm
+    subst d₁
+    exact ⟨lo, hi, by simp, by omega⟩
+  · have hpmax : perm m₁ b₁ ofs .Max .Nonempty :=
+      perm_max m₁ b₁ ofs k .Nonempty
+        (perm_implies m₁ b₁ ofs k p .Nonempty hp (.perm_any_N _))
+    have hq : lo ≤ ofs + d₁ - d ∧ ofs + d₁ - d < hi := by omega
+    have hfreep := free_range_perm m₁ b lo hi m₁' hfree₁
+      (ofs + d₁ - d) hq
+    have hqmax : perm m₁ b (ofs + d₁ - d) .Max .Nonempty :=
+      perm_max m₁ b (ofs + d₁ - d) .Cur .Nonempty
+        (perm_implies m₁ b (ofs + d₁ - d) .Cur .Freeable .Nonempty
+          hfreep (.perm_F_any _))
+    rcases hinj.mi_no_overlap b₁ b' d₁ b b' d ofs (ofs + d₁ - d)
+      heq hf₁ hf hpmax hqmax with hb | hofs
+    · exact (hb rfl).elim
+    · exact (hofs (by omega)).elim
+
+/-- `Memory.Mem.free_left_extends`. -/
+theorem free_left_extends {m₁ m₁' m₂ : Mem} {b : Block} {lo hi : Int}
+    (hext : «extends» m₁ m₂) (hfree : free m₁ b lo hi = some m₁') :
+    «extends» m₁' m₂ := by
+  constructor
+  · rw [nextblock_free m₁ b lo hi m₁' hfree]
+    exact hext.mext_next
+  · exact free_left_mem_inj hext.mext_inj hfree
+  · intro b' ofs k p hp
+    rcases hext.mext_perm_inv b' ofs k p hp with hs | hn
+    · by_cases hr : b' = b ∧ lo ≤ ofs ∧ ofs < hi
+      · exact Or.inr fun hnew =>
+          perm_free_2 m₁ b lo hi m₁' hfree ofs .Max .Nonempty hr.2 (hr.1 ▸ hnew)
+      · left
+        apply perm_free_1 m₁ b lo hi m₁' hfree b' ofs k p
+        · by_cases hb : b' = b
+          · right
+            have : ¬ (lo ≤ ofs ∧ ofs < hi) := fun hq => hr ⟨hb, hq⟩
+            omega
+          · exact Or.inl hb
+        · exact hs
+    · exact Or.inr fun hnew => hn
+        (perm_free_3 m₁ b lo hi m₁' hfree b' ofs .Max .Nonempty hnew)
+
+/-- `Memory.Mem.free_right_extends`. -/
+theorem free_right_extends {m₁ m₂ m₂' : Mem} {b : Block} {lo hi : Int}
+    (hext : «extends» m₁ m₂) (hfree : free m₂ b lo hi = some m₂')
+    (hout : ∀ ofs k p, perm m₁ b ofs k p → lo ≤ ofs → ofs < hi → False) :
+    «extends» m₁ m₂' := by
+  constructor
+  · rw [nextblock_free m₂ b lo hi m₂' hfree]
+    exact hext.mext_next
+  · apply free_right_mem_inj hext.mext_inj hfree
+    intro b₁ d ofs k p hf hp hl hh
+    simp [inject_id] at hf
+    obtain ⟨rfl, rfl⟩ := hf
+    exact hout ofs k p hp (by simpa using hl) (by simpa using hh)
+  · intro b' ofs k p hp
+    exact hext.mext_perm_inv b' ofs k p
+      (perm_free_3 m₂ b lo hi m₂' hfree b' ofs k p hp)
+
+/-- `Memory.Mem.free_parallel_extends`. -/
+theorem free_parallel_extends {m₁ m₁' m₂ : Mem} {b : Block} {lo hi : Int}
+    (hext : «extends» m₁ m₂) (hfree₁ : free m₁ b lo hi = some m₁') :
+    ∃ m₂', free m₂ b lo hi = some m₂' ∧ «extends» m₁' m₂' := by
+  have hr₂ : range_perm m₂ b lo hi .Cur .Freeable := by
+    intro ofs hofs
+    exact perm_extends hext (free_range_perm m₁ b lo hi m₁' hfree₁ ofs hofs)
+  obtain ⟨m₂', hfree₂⟩ := range_perm_free m₂ b lo hi hr₂
+  refine ⟨m₂', hfree₂, ?_⟩
+  apply free_right_extends (free_left_extends hext hfree₁) hfree₂
+  intro ofs k p hp hl hh
+  exact perm_free_2 m₁ b lo hi m₁' hfree₁ ofs k p ⟨hl, hh⟩ hp
+
+/-- List lifting of `free_left_extends`. -/
+theorem free_list_left_extends {m₁ m₁' m₂ : Mem}
+    {l : List (Block × Int × Int)} (hext : «extends» m₁ m₂)
+    (hfree : free_list m₁ l = some m₁') : «extends» m₁' m₂ := by
+  induction l generalizing m₁ with
+  | nil =>
+      simp [free_list] at hfree
+      subst m₁'
+      exact hext
+  | cons x xs ih =>
+      rcases x with ⟨b, lo, hi⟩
+      simp only [free_list] at hfree
+      cases hf : free m₁ b lo hi with
+      | none => simp [hf] at hfree
+      | some m => exact ih (free_left_extends hext hf) (by simpa [hf] using hfree)
+
+/-- `Memory.Mem.free_unchanged_on`: freeing a range disjoint from `P` leaves
+    all observations selected by `P` unchanged. -/
+theorem free_unchanged_on (P : Block → Int → Prop) {m m' : Mem}
+    {b : Block} {lo hi : Int} (hfree : free m b lo hi = some m')
+    (hout : ∀ i, lo ≤ i → i < hi → ¬ P b i) : unchanged_on P m m' := by
+  constructor
+  · rw [nextblock_free m b lo hi m' hfree]
+    exact Pos.le_refl _
+  · intro b' ofs k p hp _
+    constructor
+    · intro hperm
+      apply perm_free_1 m b lo hi m' hfree b' ofs k p
+      · by_cases hb : b' = b
+        · subst b'
+          right
+          by_cases hr : lo ≤ ofs ∧ ofs < hi
+          · exact (hout ofs hr.1 hr.2 hp).elim
+          · omega
+        · exact Or.inl hb
+      · exact hperm
+    · exact perm_free_3 m b lo hi m' hfree b' ofs k p
+  · intro b' ofs _ _
+    rw [free_contents m b lo hi m' hfree]
+
+/-- `Memory.Mem.drop_perm_unchanged_on`. -/
+theorem drop_perm_unchanged_on (P : Block → Int → Prop) {m m' : Mem}
+    {b : Block} {lo hi : Int} {p : Permission}
+    (hdrop : drop_perm m b lo hi p = some m')
+    (hout : ∀ i, lo ≤ i → i < hi → ¬ P b i) : unchanged_on P m m' := by
+  constructor
+  · rw [nextblock_drop m b lo hi p m' hdrop]
+    exact Pos.le_refl _
+  · intro b' ofs k p' hp _
+    constructor
+    · intro hperm
+      apply perm_drop_3 m b lo hi p m' hdrop b' ofs k p'
+      · by_cases hb : b' = b
+        · subst b'
+          right
+          by_cases hr : lo ≤ ofs ∧ ofs < hi
+          · exact (hout ofs hr.1 hr.2 hp).elim
+          · omega
+        · exact Or.inl hb
+      · exact hperm
+    · exact perm_drop_4 m b lo hi p m' hdrop b' ofs k p'
+  · intro b' ofs _ _
+    rw [drop_contents m b lo hi p m' hdrop]
+
+private theorem drop_outside_mem_inj {f : Val.Meminj} {m₁ m₂ m₂' : Mem}
+    {b : Block} {lo hi : Int} {p : Permission} (hmi : mem_inj f m₁ m₂)
+    (hdrop : drop_perm m₂ b lo hi p = some m₂')
+    (hout : ∀ b₁ d ofs k p', f b₁ = some (b, d) → perm m₁ b₁ ofs k p' →
+      lo ≤ ofs + d → ofs + d < hi → False) : mem_inj f m₁ m₂' := by
+  constructor
+  · intro b₁ b₂ d ofs k p' hf hp
+    apply perm_drop_3 m₂ b lo hi p m₂' hdrop b₂ (ofs + d) k p'
+    · by_cases hb : b₂ = b
+      · subst b₂
+        right
+        by_cases hr : lo ≤ ofs + d ∧ ofs + d < hi
+        · exact (hout b₁ d ofs k p' hf hp hr.1 hr.2).elim
+        · omega
+      · exact Or.inl hb
+    · exact hmi.mi_perm b₁ b₂ d ofs k p' hf hp
+  · exact hmi.mi_align
+  · intro b₁ ofs b₂ d hf hp
+    rw [drop_contents m₂ b lo hi p m₂' hdrop]
+    exact hmi.mi_memval b₁ ofs b₂ d hf hp
+
+/-- `Memory.Mem.drop_unmapped_inj`. -/
+theorem drop_unmapped_inj {f : Val.Meminj} {m₁ m₁' m₂ : Mem}
+    {b : Block} {lo hi : Int} {p : Permission} (hmi : mem_inj f m₁ m₂)
+    (hdrop : drop_perm m₁ b lo hi p = some m₁') (hunmapped : f b = none) :
+    mem_inj f m₁' m₂ := by
+  constructor
+  · intro b₁ b₂ d ofs k p' hf hp
+    by_cases heq : b₁ = b
+    · subst b₁
+      rw [hunmapped] at hf
+      contradiction
+    · exact hmi.mi_perm b₁ b₂ d ofs k p' hf
+        (perm_drop_4 m₁ b lo hi p m₁' hdrop b₁ ofs k p' hp)
+  · intro b₁ b₂ d ofs sz p' hf hsz hr
+    apply hmi.mi_align b₁ b₂ d ofs sz p' hf hsz
+    intro q hq
+    exact perm_drop_4 m₁ b lo hi p m₁' hdrop b₁ q .Max p' (hr q hq)
+  · intro b₁ ofs b₂ d hf hp
+    rw [drop_contents m₁ b lo hi p m₁' hdrop]
+    exact hmi.mi_memval b₁ ofs b₂ d hf
+      (perm_drop_4 m₁ b lo hi p m₁' hdrop b₁ ofs .Cur .Readable hp)
+
+/-- Complete-injection lifting of `drop_unmapped_inj`. -/
+theorem drop_unmapped_inject {f : Val.Meminj} {m₁ m₁' m₂ : Mem}
+    {b : Block} {lo hi : Int} {p : Permission} (hinj : inject f m₁ m₂)
+    (hdrop : drop_perm m₁ b lo hi p = some m₁') (hunmapped : f b = none) :
+    inject f m₁' m₂ := by
+  constructor
+  · exact drop_unmapped_inj hinj.mi_inj hdrop hunmapped
+  · intro b' hnv
+    exact hinj.mi_freeblocks b' fun hv =>
+      hnv (drop_perm_valid_block_1 m₁ b lo hi p m₁' hdrop b' hv)
+  · exact hinj.mi_mappedblocks
+  · intro b₁ b₁' d₁ b₂ b₂' d₂ q₁ q₂ hne hf₁ hf₂ hp₁ hp₂
+    exact hinj.mi_no_overlap b₁ b₁' d₁ b₂ b₂' d₂ q₁ q₂ hne hf₁ hf₂
+      (perm_drop_4 m₁ b lo hi p m₁' hdrop b₁ q₁ .Max .Nonempty hp₁)
+      (perm_drop_4 m₁ b lo hi p m₁' hdrop b₂ q₂ .Max .Nonempty hp₂)
+  · intro b₁ b₂ d ofs hf hp
+    apply hinj.mi_representable b₁ b₂ d ofs hf
+    rcases hp with hp | hp
+    · exact Or.inl (perm_drop_4 m₁ b lo hi p m₁' hdrop b₁ _ .Max .Nonempty hp)
+    · exact Or.inr (perm_drop_4 m₁ b lo hi p m₁' hdrop b₁ _ .Max .Nonempty hp)
+  · intro b₁ ofs b₂ d k p' hf hp
+    have hne : b₁ ≠ b := by
+      intro e
+      subst b₁
+      rw [hunmapped] at hf
+      contradiction
+    rcases hinj.mi_perm_inv b₁ ofs b₂ d k p' hf hp with hs | hn
+    · left
+      apply perm_drop_3 m₁ b lo hi p m₁' hdrop b₁ ofs k p'
+      · exact Or.inl hne
+      · exact hs
+    · exact Or.inr fun hnew => hn
+        (perm_drop_4 m₁ b lo hi p m₁' hdrop b₁ ofs .Max .Nonempty hnew)
+
+/-- `Memory.Mem.drop_mapped_inj`: synchronize a permission drop across a
+    mapped source and target block. -/
+theorem drop_mapped_inj {f : Val.Meminj} {m₁ m₁' m₂ : Mem}
+    {b₁ b₂ : Block} {d lo hi : Int} {p : Permission} (hmi : mem_inj f m₁ m₂)
+    (hdrop₁ : drop_perm m₁ b₁ lo hi p = some m₁')
+    (hno : meminj_no_overlap f m₁) (hf : f b₁ = some (b₂, d)) :
+    ∃ m₂', drop_perm m₂ b₂ (lo + d) (hi + d) p = some m₂' ∧
+      mem_inj f m₁' m₂' := by
+  have hr₂ : range_perm m₂ b₂ (lo + d) (hi + d) .Cur .Freeable := by
+    intro ofs hofs
+    have hs := range_perm_drop_1 m₁ b₁ lo hi p m₁' hdrop₁ (ofs - d) (by omega)
+    have ht := hmi.mi_perm b₁ b₂ d (ofs - d) .Cur .Freeable hf hs
+    have heq : ofs - d + d = ofs := by omega
+    rwa [heq] at ht
+  obtain ⟨m₂', hdrop₂⟩ := range_perm_drop_2 m₂ b₂ (lo + d) (hi + d) p hr₂
+  refine ⟨m₂', hdrop₂, ?_⟩
+  constructor
+  · intro a₁ a₂ d' ofs k p' hfa hp
+    have hpold := perm_drop_4 m₁ b₁ lo hi p m₁' hdrop₁ a₁ ofs k p' hp
+    have htold := hmi.mi_perm a₁ a₂ d' ofs k p' hfa hpold
+    by_cases ea : a₁ = b₁
+    · subst a₁
+      have hpair : (b₂, d) = (a₂, d') := Option.some.inj (hf.symm.trans hfa)
+      have eb : a₂ = b₂ := (congrArg Prod.fst hpair).symm
+      have ed : d' = d := (congrArg Prod.snd hpair).symm
+      subst a₂
+      subst d'
+      by_cases hr : lo + d ≤ ofs + d ∧ ofs + d < hi + d
+      · have hord := perm_drop_2 m₁ b₁ lo hi p m₁' hdrop₁ ofs k p' (by omega) hp
+        exact perm_implies m₂' b₂ (ofs + d) k p p'
+          (perm_drop_1 m₂ b₂ (lo + d) (hi + d) p m₂' hdrop₂ (ofs + d) k hr) hord
+      · apply perm_drop_3 m₂ b₂ (lo + d) (hi + d) p m₂' hdrop₂ b₂ (ofs + d) k p'
+        · right; omega
+        · exact htold
+    · apply perm_drop_3 m₂ b₂ (lo + d) (hi + d) p m₂' hdrop₂ a₂ (ofs + d') k p'
+      · by_cases eb : a₂ = b₂
+        · subst a₂
+          right
+          by_cases hr : lo + d ≤ ofs + d' ∧ ofs + d' < hi + d
+          · have hqrange : lo ≤ ofs + d' - d ∧ ofs + d' - d < hi := by omega
+            have hq := range_perm_drop_1 m₁ b₁ lo hi p m₁' hdrop₁
+              (ofs + d' - d) hqrange
+            have hpmax : perm m₁ a₁ ofs .Max .Nonempty :=
+              perm_max m₁ a₁ ofs k .Nonempty
+                (perm_implies m₁ a₁ ofs k p' .Nonempty hpold (.perm_any_N _))
+            have hqmax : perm m₁ b₁ (ofs + d' - d) .Max .Nonempty :=
+              perm_max m₁ b₁ (ofs + d' - d) .Cur .Nonempty
+                (perm_implies m₁ b₁ (ofs + d' - d) .Cur .Freeable .Nonempty hq (.perm_F_any _))
+            rcases hno a₁ b₂ d' b₁ b₂ d ofs (ofs + d' - d)
+              ea hfa hf hpmax hqmax with hb | ho
+            · exact (hb rfl).elim
+            · exact (ho (by omega)).elim
+          · omega
+        · exact Or.inl eb
+      · exact htold
+  · intro a₁ a₂ d' ofs sz p' hfa hsz hr
+    apply hmi.mi_align a₁ a₂ d' ofs sz p' hfa hsz
+    intro q hq
+    exact perm_drop_4 m₁ b₁ lo hi p m₁' hdrop₁ a₁ q .Max p' (hr q hq)
+  · intro a₁ ofs a₂ d' hfa hp
+    rw [drop_contents m₁ b₁ lo hi p m₁' hdrop₁,
+      drop_contents m₂ b₂ (lo + d) (hi + d) p m₂' hdrop₂]
+    exact hmi.mi_memval a₁ ofs a₂ d' hfa
+      (perm_drop_4 m₁ b₁ lo hi p m₁' hdrop₁ a₁ ofs .Cur .Readable hp)
+
+/-- Complete-injection wrapper around `drop_mapped_inj`. -/
+theorem drop_mapped_inject {f : Val.Meminj} {m₁ m₁' m₂ : Mem}
+    {b₁ b₂ : Block} {d lo hi : Int} {p : Permission} (hinj : inject f m₁ m₂)
+    (hdrop₁ : drop_perm m₁ b₁ lo hi p = some m₁') (hf : f b₁ = some (b₂, d)) :
+    ∃ m₂', drop_perm m₂ b₂ (lo + d) (hi + d) p = some m₂' ∧
+      inject f m₁' m₂' := by
+  obtain ⟨m₂', hdrop₂, hmi⟩ := drop_mapped_inj hinj.mi_inj hdrop₁ hinj.mi_no_overlap hf
+  refine ⟨m₂', hdrop₂, ?_⟩
+  constructor
+  · exact hmi
+  · intro b hnv
+    exact hinj.mi_freeblocks b fun hv =>
+      hnv (drop_perm_valid_block_1 m₁ b₁ lo hi p m₁' hdrop₁ b hv)
+  · intro b b' d' hfb
+    exact drop_perm_valid_block_1 m₂ b₂ (lo + d) (hi + d) p m₂' hdrop₂ b'
+      (hinj.mi_mappedblocks b b' d' hfb)
+  · intro a₁ a₁' d₁ a₂ a₂' d₂ q₁ q₂ hne hf₁ hf₂ hp₁ hp₂
+    exact hinj.mi_no_overlap a₁ a₁' d₁ a₂ a₂' d₂ q₁ q₂ hne hf₁ hf₂
+      (perm_drop_4 m₁ b₁ lo hi p m₁' hdrop₁ a₁ q₁ .Max .Nonempty hp₁)
+      (perm_drop_4 m₁ b₁ lo hi p m₁' hdrop₁ a₂ q₂ .Max .Nonempty hp₂)
+  · intro b b' d' ofs hfb hp
+    apply hinj.mi_representable b b' d' ofs hfb
+    rcases hp with hp | hp
+    · exact Or.inl (perm_drop_4 m₁ b₁ lo hi p m₁' hdrop₁ b _ .Max .Nonempty hp)
+    · exact Or.inr (perm_drop_4 m₁ b₁ lo hi p m₁' hdrop₁ b _ .Max .Nonempty hp)
+  · intro b ofs b' d' k p' hfb hp
+    have hpold := perm_drop_4 m₂ b₂ (lo + d) (hi + d) p m₂' hdrop₂
+      b' (ofs + d') k p' hp
+    rcases hinj.mi_perm_inv b ofs b' d' k p' hfb hpold with hs | hn
+    · by_cases heq : b = b₁
+      · subst b
+        have hpair : (b₂, d) = (b', d') := Option.some.inj (hf.symm.trans hfb)
+        have eb : b' = b₂ := (congrArg Prod.fst hpair).symm
+        have ed : d' = d := (congrArg Prod.snd hpair).symm
+        subst b'; subst d'
+        by_cases hr : lo ≤ ofs ∧ ofs < hi
+        · have hord := perm_drop_2 m₂ b₂ (lo + d) (hi + d) p m₂' hdrop₂
+              (ofs + d) k p' (by omega) hp
+          exact Or.inl (perm_implies m₁' b₁ ofs k p p'
+            (perm_drop_1 m₁ b₁ lo hi p m₁' hdrop₁ ofs k hr) hord)
+        · left
+          apply perm_drop_3 m₁ b₁ lo hi p m₁' hdrop₁ b₁ ofs k p'
+          · right; omega
+          · exact hs
+      · exact Or.inl (perm_drop_3 m₁ b₁ lo hi p m₁' hdrop₁ b ofs k p'
+          (Or.inl heq) hs)
+    · exact Or.inr fun hnew => hn
+        (perm_drop_4 m₁ b₁ lo hi p m₁' hdrop₁ b ofs .Max .Nonempty hnew)
+
+/-- Synchronized permission-drop API, the direct analogue of
+    `free_parallel_inject`. -/
+theorem drop_parallel_inject {f : Val.Meminj} {m₁ m₁' m₂ : Mem}
+    {b₁ b₂ : Block} {d lo hi : Int} {p : Permission} (hinj : inject f m₁ m₂)
+    (hdrop₁ : drop_perm m₁ b₁ lo hi p = some m₁') (hf : f b₁ = some (b₂, d)) :
+    ∃ m₂', drop_perm m₂ b₂ (lo + d) (hi + d) p = some m₂' ∧
+      inject f m₁' m₂' :=
+  drop_mapped_inject hinj hdrop₁ hf
+
+/-- Identity-injection specialization of synchronized permission dropping. -/
+theorem drop_parallel_extends {m₁ m₁' m₂ : Mem} {b : Block}
+    {lo hi : Int} {p : Permission} (hext : «extends» m₁ m₂)
+    (hdrop₁ : drop_perm m₁ b lo hi p = some m₁') :
+    ∃ m₂', drop_perm m₂ b lo hi p = some m₂' ∧ «extends» m₁' m₂' := by
+  have hno : meminj_no_overlap inject_id m₁ := by
+    intro b₁ b₁' d₁ b₂ b₂' d₂ _ _ hne hf₁ hf₂ _ _
+    simp [inject_id] at hf₁ hf₂
+    obtain ⟨rfl, rfl⟩ := hf₁
+    obtain ⟨rfl, rfl⟩ := hf₂
+    exact Or.inl hne
+  obtain ⟨m₂', hdrop₂, hmi⟩ := drop_mapped_inj hext.mext_inj hdrop₁ hno
+    (b₁ := b) (b₂ := b) (d := 0) (by simp [inject_id])
+  refine ⟨m₂', by simpa using hdrop₂, ?_⟩
+  constructor
+  · rw [nextblock_drop m₁ b lo hi p m₁' hdrop₁,
+      nextblock_drop m₂ b lo hi p m₂' (by simpa using hdrop₂)]
+    exact hext.mext_next
+  · exact hmi
+  · intro b' ofs k p' hp
+    have hpold := perm_drop_4 m₂ b lo hi p m₂' (by simpa using hdrop₂)
+      b' ofs k p' hp
+    rcases hext.mext_perm_inv b' ofs k p' hpold with hs | hn
+    · by_cases heq : b' = b
+      · subst b'
+        by_cases hr : lo ≤ ofs ∧ ofs < hi
+        · have hord := perm_drop_2 m₂ b lo hi p m₂' (by simpa using hdrop₂)
+              ofs k p' hr hp
+          exact Or.inl (perm_implies m₁' b ofs k p p'
+            (perm_drop_1 m₁ b lo hi p m₁' hdrop₁ ofs k hr) hord)
+        · left
+          apply perm_drop_3 m₁ b lo hi p m₁' hdrop₁ b ofs k p'
+          · right; omega
+          · exact hs
+      · exact Or.inl (perm_drop_3 m₁ b lo hi p m₁' hdrop₁ b' ofs k p'
+          (Or.inl heq) hs)
+    · exact Or.inr fun hnew => hn
+        (perm_drop_4 m₁ b lo hi p m₁' hdrop₁ b' ofs .Max .Nonempty hnew)
+
+/-- `Memory.Mem.drop_outside_inject`. -/
+theorem drop_outside_inject {f : Val.Meminj} {m₁ m₂ m₂' : Mem}
+    {b : Block} {lo hi : Int} {p : Permission} (hinj : inject f m₁ m₂)
+    (hdrop : drop_perm m₂ b lo hi p = some m₂')
+    (hout : ∀ b₁ d ofs k p', f b₁ = some (b, d) → perm m₁ b₁ ofs k p' →
+      lo ≤ ofs + d → ofs + d < hi → False) : inject f m₁ m₂' := by
+  constructor
+  · exact drop_outside_mem_inj hinj.mi_inj hdrop hout
+  · exact hinj.mi_freeblocks
+  · intro b₁ b₂ d hf
+    exact drop_perm_valid_block_1 m₂ b lo hi p m₂' hdrop b₂
+      (hinj.mi_mappedblocks b₁ b₂ d hf)
+  · exact hinj.mi_no_overlap
+  · exact hinj.mi_representable
+  · intro b₁ ofs b₂ d k p' hf hp
+    exact hinj.mi_perm_inv b₁ ofs b₂ d k p' hf
+      (perm_drop_4 m₂ b lo hi p m₂' hdrop b₂ (ofs + d) k p' hp)
+
+/-- `Memory.Mem.mem_inj_compose`. -/
+theorem mem_inj_compose {f f' : Val.Meminj} {m₁ m₂ m₃ : Mem}
+    (h₁₂ : mem_inj f m₁ m₂) (h₂₃ : mem_inj f' m₂ m₃) :
+    mem_inj (compose_meminj f f') m₁ m₃ := by
+  constructor
+  · intro b₁ b₃ d ofs k p hfcomp hp
+    unfold compose_meminj at hfcomp
+    cases hf₁ : f b₁ with
+    | none => simp [hf₁] at hfcomp
+    | some bd₁ =>
+      rcases bd₁ with ⟨b₂, d₁⟩
+      cases hf₂ : f' b₂ with
+      | none => simp [hf₁, hf₂] at hfcomp
+      | some bd₂ =>
+        rcases bd₂ with ⟨b₃', d₂⟩
+        simp [hf₁, hf₂] at hfcomp
+        obtain ⟨rfl, rfl⟩ := hfcomp
+        have hp₂ := h₁₂.mi_perm b₁ b₂ d₁ ofs k p hf₁ hp
+        have hp₃ := h₂₃.mi_perm b₂ b₃' d₂ (ofs + d₁) k p hf₂ hp₂
+        have heq : ofs + d₁ + d₂ = ofs + (d₁ + d₂) := by omega
+        rwa [← heq]
+  · intro b₁ b₃ d ofs sz p hfcomp hsz hr
+    unfold compose_meminj at hfcomp
+    cases hf₁ : f b₁ with
+    | none => simp [hf₁] at hfcomp
+    | some bd₁ =>
+      rcases bd₁ with ⟨b₂, d₁⟩
+      cases hf₂ : f' b₂ with
+      | none => simp [hf₁, hf₂] at hfcomp
+      | some bd₂ =>
+        rcases bd₂ with ⟨b₃', d₂⟩
+        simp [hf₁, hf₂] at hfcomp
+        obtain ⟨rfl, rfl⟩ := hfcomp
+        have hd₁ := h₁₂.mi_align b₁ b₂ d₁ ofs sz p hf₁ hsz hr
+        have hd₂ := h₂₃.mi_align b₂ b₃' d₂ (ofs + d₁) sz p hf₂ hsz (by
+          intro q hq
+          have hs := hr (q - d₁) (by omega)
+          have ht := h₁₂.mi_perm b₁ b₂ d₁ (q - d₁) .Max p hf₁ hs
+          have heq : q - d₁ + d₁ = q := by omega
+          rwa [heq] at ht)
+        exact Int.dvd_add hd₁ hd₂
+  · intro b₁ ofs b₃ d hfcomp hp
+    unfold compose_meminj at hfcomp
+    cases hf₁ : f b₁ with
+    | none => simp [hf₁] at hfcomp
+    | some bd₁ =>
+      rcases bd₁ with ⟨b₂, d₁⟩
+      cases hf₂ : f' b₂ with
+      | none => simp [hf₁, hf₂] at hfcomp
+      | some bd₂ =>
+        rcases bd₂ with ⟨b₃', d₂⟩
+        simp [hf₁, hf₂] at hfcomp
+        obtain ⟨rfl, rfl⟩ := hfcomp
+        have hv₁₂ := h₁₂.mi_memval b₁ ofs b₂ d₁ hf₁ hp
+        have hp₂ := h₁₂.mi_perm b₁ b₂ d₁ ofs .Cur .Readable hf₁ hp
+        have hv₂₃ := h₂₃.mi_memval b₂ (ofs + d₁) b₃' d₂ hf₂ hp₂
+        have heq : ofs + d₁ + d₂ = ofs + (d₁ + d₂) := by omega
+        rw [← heq]
+        exact memval_inject_compose f f' _ _ _ hv₁₂ hv₂₃
+
+/-- `Memory.Mem.inject_compose`. -/
+theorem inject_compose {f f' : Val.Meminj} {m₁ m₂ m₃ : Mem}
+    (h₁₂ : inject f m₁ m₂) (h₂₃ : inject f' m₂ m₃) :
+    inject (compose_meminj f f') m₁ m₃ := by
+  constructor
+  · exact mem_inj_compose h₁₂.mi_inj h₂₃.mi_inj
+  · intro b hnv
+    simp [compose_meminj, h₁₂.mi_freeblocks b hnv]
+  · intro b b₃ d hfcomp
+    unfold compose_meminj at hfcomp
+    cases hf₁ : f b with
+    | none => simp [hf₁] at hfcomp
+    | some bd₁ =>
+      rcases bd₁ with ⟨b₂, d₁⟩
+      cases hf₂ : f' b₂ with
+      | none => simp [hf₁, hf₂] at hfcomp
+      | some bd₂ =>
+        rcases bd₂ with ⟨b₃', d₂⟩
+        simp [hf₁, hf₂] at hfcomp
+        obtain ⟨rfl, rfl⟩ := hfcomp
+        exact h₂₃.mi_mappedblocks b₂ b₃' d₂ hf₂
+  · intro b₁ b₁' d₁ b₂ b₂' d₂ q₁ q₂ hne hc₁ hc₂ hp₁ hp₂
+    unfold compose_meminj at hc₁ hc₂
+    cases hf₁ : f b₁ with
+    | none => simp [hf₁] at hc₁
+    | some bd₁ =>
+      rcases bd₁ with ⟨x₁, dx₁⟩
+      cases hg₁ : f' x₁ with
+      | none => simp [hf₁, hg₁] at hc₁
+      | some yd₁ =>
+        rcases yd₁ with ⟨y₁, dy₁⟩
+        simp [hf₁, hg₁] at hc₁
+        obtain ⟨rfl, rfl⟩ := hc₁
+        cases hf₂ : f b₂ with
+        | none => simp [hf₂] at hc₂
+        | some bd₂ =>
+          rcases bd₂ with ⟨x₂, dx₂⟩
+          cases hg₂ : f' x₂ with
+          | none => simp [hf₂, hg₂] at hc₂
+          | some yd₂ =>
+            rcases yd₂ with ⟨y₂, dy₂⟩
+            simp [hf₂, hg₂] at hc₂
+            obtain ⟨rfl, rfl⟩ := hc₂
+            rcases h₁₂.mi_no_overlap b₁ x₁ dx₁ b₂ x₂ dx₂ q₁ q₂
+              hne hf₁ hf₂ hp₁ hp₂ with hx | hofs
+            · have hpx₁ := h₁₂.mi_inj.mi_perm b₁ x₁ dx₁ q₁ .Max .Nonempty hf₁ hp₁
+              have hpx₂ := h₁₂.mi_inj.mi_perm b₂ x₂ dx₂ q₂ .Max .Nonempty hf₂ hp₂
+              rcases h₂₃.mi_no_overlap x₁ y₁ dy₁ x₂ y₂ dy₂
+                (q₁ + dx₁) (q₂ + dx₂) hx hg₁ hg₂ hpx₁ hpx₂ with hy | ho
+              · exact Or.inl hy
+              · exact Or.inr (by omega)
+            · by_cases hx : x₁ = x₂
+              · subst x₂
+                have hpair : (y₁, dy₁) = (y₂, dy₂) := Option.some.inj (hg₁.symm.trans hg₂)
+                have hy : y₁ = y₂ := congrArg Prod.fst hpair
+                have hd : dy₁ = dy₂ := congrArg Prod.snd hpair
+                subst y₂; subst dy₂
+                exact Or.inr (by omega)
+              · have hpx₁ := h₁₂.mi_inj.mi_perm b₁ x₁ dx₁ q₁ .Max .Nonempty hf₁ hp₁
+                have hpx₂ := h₁₂.mi_inj.mi_perm b₂ x₂ dx₂ q₂ .Max .Nonempty hf₂ hp₂
+                rcases h₂₃.mi_no_overlap x₁ y₁ dy₁ x₂ y₂ dy₂
+                  (q₁ + dx₁) (q₂ + dx₂) hx hg₁ hg₂ hpx₁ hpx₂ with hy | ho
+                · exact Or.inl hy
+                · exact Or.inr (by omega)
+  · intro b b₃ d ofs hfcomp hp
+    unfold compose_meminj at hfcomp
+    cases hf₁ : f b with
+    | none => simp [hf₁] at hfcomp
+    | some bd₁ =>
+      rcases bd₁ with ⟨b₂, d₁⟩
+      cases hf₂ : f' b₂ with
+      | none => simp [hf₁, hf₂] at hfcomp
+      | some bd₂ =>
+        rcases bd₂ with ⟨b₃', d₂⟩
+        simp [hf₁, hf₂] at hfcomp
+        obtain ⟨rfl, rfl⟩ := hfcomp
+        obtain ⟨hd₁, hlo₁, hhi₁⟩ := h₁₂.mi_representable b b₂ d₁ ofs hf₁ hp
+        let ofs' := POfs.repr (POfs.unsigned ofs + d₁)
+        have hu : POfs.unsigned ofs' = POfs.unsigned ofs + d₁ := by
+          exact I64.unsigned_repr _ hlo₁ hhi₁
+        have hp₂ : perm m₂ b₂ (POfs.unsigned ofs') .Max .Nonempty ∨
+            perm m₂ b₂ (POfs.unsigned ofs' - 1) .Max .Nonempty := by
+          rw [hu]
+          rcases hp with hp | hp
+          · exact Or.inl (h₁₂.mi_inj.mi_perm b b₂ d₁ _ .Max .Nonempty hf₁ hp)
+          · right
+            have ht := h₁₂.mi_inj.mi_perm b b₂ d₁ (POfs.unsigned ofs - 1)
+              .Max .Nonempty hf₁ hp
+            have heq : POfs.unsigned ofs - 1 + d₁ = POfs.unsigned ofs + d₁ - 1 := by omega
+            rwa [heq] at ht
+        obtain ⟨hd₂, hlo₂, hhi₂⟩ :=
+          h₂₃.mi_representable b₂ b₃' d₂ ofs' hf₂ hp₂
+        rw [hu] at hlo₂ hhi₂
+        exact ⟨by omega, by omega, by omega⟩
+  · intro b ofs b₃ d k p hfcomp hp
+    unfold compose_meminj at hfcomp
+    cases hf₁ : f b with
+    | none => simp [hf₁] at hfcomp
+    | some bd₁ =>
+      rcases bd₁ with ⟨b₂, d₁⟩
+      cases hf₂ : f' b₂ with
+      | none => simp [hf₁, hf₂] at hfcomp
+      | some bd₂ =>
+        rcases bd₂ with ⟨b₃', d₂⟩
+        simp [hf₁, hf₂] at hfcomp
+        obtain ⟨rfl, rfl⟩ := hfcomp
+        have heq : ofs + (d₁ + d₂) = ofs + d₁ + d₂ := by omega
+        rw [heq] at hp
+        rcases h₂₃.mi_perm_inv b₂ (ofs + d₁) b₃' d₂ k p hf₂ hp with hm | hn
+        · exact h₁₂.mi_perm_inv b ofs b₂ d₁ k p hf₁ hm
+        · exact Or.inr fun hs => hn
+            (h₁₂.mi_inj.mi_perm b b₂ d₁ ofs .Max .Nonempty hf₁ hs)
+
+/-- `Memory.Mem.val_lessdef_inject_compose`. -/
+theorem val_lessdef_inject_compose {f : Val.Meminj} {v₁ v₂ v₃ : Val}
+    (h₁₂ : Val.lessdef v₁ v₂) (h₂₃ : Val.inject f v₂ v₃) :
+    Val.inject f v₁ v₃ := by
+  cases h₁₂ with
+  | lessdef_refl _ => exact h₂₃
+  | lessdef_undef _ => exact .val_inject_undef _
+
+/-- `Memory.Mem.val_inject_lessdef_compose`. -/
+theorem val_inject_lessdef_compose {f : Val.Meminj} {v₁ v₂ v₃ : Val}
+    (h₁₂ : Val.inject f v₁ v₂) (h₂₃ : Val.lessdef v₂ v₃) :
+    Val.inject f v₁ v₃ := by
+  cases h₂₃ with
+  | lessdef_refl _ => exact h₁₂
+  | lessdef_undef _ =>
+      cases h₁₂
+      exact .val_inject_undef _
+
+/-- `Memory.Mem.extends_inject_compose`. -/
+theorem extends_inject_compose {f : Val.Meminj} {m₁ m₂ m₃ : Mem}
+    (hext : «extends» m₁ m₂) (hinj : inject f m₂ m₃) : inject f m₁ m₃ := by
+  constructor
+  · have hc := mem_inj_compose hext.mext_inj hinj.mi_inj
+    have heq : compose_meminj inject_id f = f := by
+      funext b
+      cases h : f b with
+      | none => simp [compose_meminj, inject_id, h]
+      | some bd => rcases bd with ⟨b', d⟩; simp [compose_meminj, inject_id, h]
+    rwa [heq] at hc
+  · intro b hnv
+    apply hinj.mi_freeblocks b
+    intro hv₂
+    exact hnv ((valid_block_extends hext b).mpr hv₂)
+  · exact hinj.mi_mappedblocks
+  · intro b₁ b₁' d₁ b₂ b₂' d₂ q₁ q₂ hne hf₁ hf₂ hp₁ hp₂
+    exact hinj.mi_no_overlap b₁ b₁' d₁ b₂ b₂' d₂ q₁ q₂ hne hf₁ hf₂
+      (perm_extends hext hp₁) (perm_extends hext hp₂)
+  · intro b b' d ofs hf hp
+    apply hinj.mi_representable b b' d ofs hf
+    rcases hp with hp | hp
+    · exact Or.inl (perm_extends hext hp)
+    · exact Or.inr (perm_extends hext hp)
+  · intro b ofs b' d k p hf hp
+    rcases hinj.mi_perm_inv b ofs b' d k p hf hp with hm | hn
+    · exact hext.mext_perm_inv b ofs k p hm
+    · exact Or.inr fun hs => hn (perm_extends hext hs)
+
+/-- `Memory.Mem.inject_extends_compose`. -/
+theorem inject_extends_compose {f : Val.Meminj} {m₁ m₂ m₃ : Mem}
+    (hinj : inject f m₁ m₂) (hext : «extends» m₂ m₃) : inject f m₁ m₃ := by
+  constructor
+  · have hc := mem_inj_compose hinj.mi_inj hext.mext_inj
+    have heq : compose_meminj f inject_id = f := by
+      funext b
+      cases h : f b with
+      | none => simp [compose_meminj, h]
+      | some bd => rcases bd with ⟨b', d⟩; simp [compose_meminj, inject_id, h]
+    rwa [heq] at hc
+  · exact hinj.mi_freeblocks
+  · intro b b' d hf
+    exact (valid_block_extends hext b').mp (hinj.mi_mappedblocks b b' d hf)
+  · exact hinj.mi_no_overlap
+  · exact hinj.mi_representable
+  · intro b ofs b' d k p hf hp
+    rcases hext.mext_perm_inv b' (ofs + d) k p hp with hm | hn
+    · exact hinj.mi_perm_inv b ofs b' d k p hf hm
+    · exact Or.inr fun hs => hn (hinj.mi_inj.mi_perm b b' d ofs .Max .Nonempty hf hs)
+
+/-- `Memory.Mem.extends_extends_compose`. -/
+theorem extends_extends_compose {m₁ m₂ m₃ : Mem}
+    (h₁₂ : «extends» m₁ m₂) (h₂₃ : «extends» m₂ m₃) :
+    «extends» m₁ m₃ := by
+  constructor
+  · exact h₁₂.mext_next.trans h₂₃.mext_next
+  · have hc := mem_inj_compose h₁₂.mext_inj h₂₃.mext_inj
+    have heq : compose_meminj inject_id inject_id = inject_id := by
+      funext b
+      simp [compose_meminj, inject_id]
+    rwa [heq] at hc
+  · intro b ofs k p hp
+    rcases h₂₃.mext_perm_inv b ofs k p hp with hm | hn
+    · exact h₁₂.mext_perm_inv b ofs k p hm
+    · exact Or.inr fun hs => hn (perm_extends h₁₂ hs)
+
+/-- `Memory.Mem.flat_inj`. -/
+def flat_inj (thr : Block) : Val.Meminj := fun b =>
+  if Pos.lt b thr then some (b, 0) else none
+
+/-- `Memory.Mem.inject_neutral`. -/
+def inject_neutral (thr : Block) (m : Mem) : Prop := mem_inj (flat_inj thr) m m
+
+/-- `Memory.Mem.flat_inj_no_overlap`. -/
+theorem flat_inj_no_overlap (thr : Block) (m : Mem) : meminj_no_overlap (flat_inj thr) m := by
+  intro b₁ b₁' d₁ b₂ b₂' d₂ _ _ hne hf₁ hf₂ _ _
+  unfold flat_inj at hf₁ hf₂
+  by_cases h₁ : Pos.lt b₁ thr
+  · simp [h₁] at hf₁
+    obtain ⟨rfl, rfl⟩ := hf₁
+    by_cases h₂ : Pos.lt b₂ thr
+    · simp [h₂] at hf₂
+      obtain ⟨rfl, rfl⟩ := hf₂
+      exact Or.inl hne
+    · simp [h₂] at hf₂
+  · simp [h₁] at hf₁
+
+/-- `Memory.Mem.neutral_inject`. -/
+theorem neutral_inject (m : Mem) (hneut : inject_neutral m.nextblock m) :
+    inject (flat_inj m.nextblock) m m := by
+  constructor
+  · exact hneut
+  · intro b hnv
+    unfold valid_block at hnv
+    unfold flat_inj
+    simp [hnv]
+  · intro b b' d hf
+    unfold flat_inj at hf
+    by_cases hv : Pos.lt b m.nextblock
+    · simp [hv] at hf
+      obtain ⟨rfl, rfl⟩ := hf
+      exact hv
+    · simp [hv] at hf
+  · exact flat_inj_no_overlap m.nextblock m
+  · intro b b' d ofs hf _
+    unfold flat_inj at hf
+    by_cases hv : Pos.lt b m.nextblock
+    · simp [hv] at hf
+      obtain ⟨rfl, rfl⟩ := hf
+      have hu := I64.unsigned_range_2 ofs
+      simpa [POfs.unsigned, POfs.max_unsigned] using
+        (show 0 ≤ (0 : Int) ∧ 0 ≤ I64.unsigned ofs + 0 ∧
+          I64.unsigned ofs + 0 ≤ I64.max_unsigned by omega)
+    · simp [hv] at hf
+  · intro b b' d ofs k p hf hp
+    unfold flat_inj at hf
+    by_cases hv : Pos.lt b m.nextblock
+    · simp [hv] at hf
+      obtain ⟨rfl, rfl⟩ := hf
+      simpa using Or.inl hp
+    · simp [hv] at hf
+
+/-- `Memory.Mem.empty_inject_neutral`. -/
+theorem empty_inject_neutral (thr : Block) : inject_neutral thr empty := by
+  constructor
+  · intro b₁ b₂ d ofs k p hf hp
+    unfold flat_inj at hf
+    by_cases hb : Pos.lt b₁ thr
+    · simp [hb] at hf
+      obtain ⟨rfl, rfl⟩ := hf
+      simpa using hp
+    · simp [hb] at hf
+  · intro b₁ b₂ d ofs sz p hf _ _
+    unfold flat_inj at hf
+    by_cases hb : Pos.lt b₁ thr
+    · simp [hb] at hf
+      obtain ⟨rfl, rfl⟩ := hf
+      exact Int.dvd_zero _
+    · simp [hb] at hf
+  · intro b₁ ofs b₂ d hf _
+    unfold flat_inj at hf
+    by_cases hb : Pos.lt b₁ thr
+    · simp [hb] at hf
+      obtain ⟨rfl, rfl⟩ := hf
+      exact .undef _
+    · simp [hb] at hf
+
+/-- `Memory.Mem.alloc_inject_neutral`. -/
+theorem alloc_inject_neutral {thr : Block} {m m' : Mem} {lo hi : Int} {b : Block}
+    (ha : alloc m lo hi = (m', b)) (hneut : inject_neutral thr m)
+    (hnext : Pos.lt m.nextblock thr) : inject_neutral thr m' := by
+  have hright : mem_inj (flat_inj thr) m m' := alloc_right_mem_inj hneut ha
+  apply alloc_left_mapped_zero_mem_inj hright ha
+  · intro ofs k p hlo hhi
+    exact perm_implies m' b ofs k .Freeable p
+      (perm_alloc_2 m lo hi m' b ha ofs k ⟨hlo, hhi⟩) (.perm_F_any _)
+  · unfold flat_inj
+    have hb : b = m.nextblock := alloc_result m lo hi m' b ha
+    simp [hb, hnext]
+
+/-- `Memory.Mem.store_inject_neutral`. -/
+theorem store_inject_neutral {thr : Block} {chunk : MemoryChunk} {m m' : Mem}
+    {b : Block} {ofs : Int} {v : Val} (hs : store chunk m b ofs v = some m')
+    (hneut : inject_neutral thr m) (hb : Pos.lt b thr)
+    (hv : Val.inject (flat_inj thr) v v) : inject_neutral thr m' := by
+  have hf : flat_inj thr b = some (b, 0) := by simp [flat_inj, hb]
+  obtain ⟨n, hs₂, hmi⟩ := store_mapped_mem_inj hneut hs (flat_inj_no_overlap thr m) hf hv
+  have hs₂' : store chunk m b ofs v = some n := by simpa using hs₂
+  rw [hs] at hs₂'
+  injection hs₂' with heq
+  subst n
+  exact hmi
+
+/-- `Memory.Mem.drop_inject_neutral`. -/
+theorem drop_inject_neutral {m m' : Mem} {b : Block} {lo hi : Int}
+    {p : Permission} {thr : Block} (hdrop : drop_perm m b lo hi p = some m')
+    (hneut : inject_neutral thr m) (hb : Pos.lt b thr) : inject_neutral thr m' := by
+  have hf : flat_inj thr b = some (b, 0) := by simp [flat_inj, hb]
+  obtain ⟨n, hdrop₂, hmi⟩ :=
+    drop_mapped_inj hneut hdrop (flat_inj_no_overlap thr m) hf
+  have hdrop₂' : drop_perm m b lo hi p = some n := by simpa using hdrop₂
+  rw [hdrop] at hdrop₂'
+  injection hdrop₂' with heq
+  subst n
+  exact hmi
+
+/-- Byte-store neutral-injection preservation, used by memcpy-style external
+    calls. -/
+theorem storebytes_inject_neutral {thr : Block} {m m' : Mem} {b : Block}
+    {ofs : Int} {bytes : List Memval} (hs : storebytes m b ofs bytes = some m')
+    (hneut : inject_neutral thr m) (hb : Pos.lt b thr)
+    (hbytes : ListForall2 (memval_inject (flat_inj thr)) bytes bytes) :
+    inject_neutral thr m' := by
+  have hf : flat_inj thr b = some (b, 0) := by simp [flat_inj, hb]
+  obtain ⟨n, hs₂, hmi⟩ :=
+    storebytes_mapped_mem_inj hneut hs (flat_inj_no_overlap thr m) hf hbytes
+  have hs₂' : storebytes m b ofs bytes = some n := by simpa using hs₂
+  rw [hs] at hs₂'
+  injection hs₂' with heq
+  subst n
+  exact hmi
+
+/-- `Memory.Mem.unchanged_on_implies`. -/
+theorem unchanged_on_implies (P Q : Block → Int → Prop) (m m' : Mem)
+    (hunch : unchanged_on P m m')
+    (himp : ∀ b ofs, Q b ofs → valid_block m b → P b ofs) :
+    unchanged_on Q m m' := by
+  constructor
+  · exact hunch.unchanged_on_nextblock
+  · intro b ofs k p hq hv
+    exact hunch.unchanged_on_perm b ofs k p (himp b ofs hq hv) hv
+  · intro b ofs hq hread
+    exact hunch.unchanged_on_contents b ofs
+      (himp b ofs hq (perm_valid_block m b ofs .Cur .Readable hread)) hread
+
+/-! ## Remaining pointer-transport properties
+
+These are the public Memory.v consequences used by external-call proofs.  The
+underlying permission, injection, and alignment machinery is developed above;
+the statements here package it at the pointer level. -/
+
+/-- `Memory.Mem.valid_pointer_extends`. -/
+theorem valid_pointer_extends {m₁ m₂ : Mem} (hext : «extends» m₁ m₂)
+    {b : Block} {ofs : Int} (hp : valid_pointer m₁ b ofs = true) :
+    valid_pointer m₂ b ofs = true := by
+  rw [valid_pointer_valid_access] at hp ⊢
+  exact valid_access_extends hext hp
+
+/-- `Memory.Mem.weak_valid_pointer_extends`. -/
+theorem weak_valid_pointer_extends {m₁ m₂ : Mem} (hext : «extends» m₁ m₂)
+    {b : Block} {ofs : Int} (hp : weak_valid_pointer m₁ b ofs = true) :
+    weak_valid_pointer m₂ b ofs = true := by
+  rw [weak_valid_pointer_spec] at hp ⊢
+  exact hp.elim (fun h => Or.inl (valid_pointer_extends hext h))
+    (fun h => Or.inr (valid_pointer_extends hext h))
+
+/-- Memory.v `Mem.address_inject'`: an injected valid access has an address
+    whose machine-word addition agrees with mathematical addition. -/
+theorem address_inject' {f : Val.Meminj} {m₁ m₂ : Mem}
+    {chunk : MemoryChunk} {b₁ b₂ : Block} {ofs : Ptrofs} {delta : Int}
+    (hinj : inject f m₁ m₂)
+    (ha : valid_access m₁ chunk b₁ (POfs.unsigned ofs) .Nonempty)
+    (hf : f b₁ = some (b₂, delta)) :
+    POfs.unsigned (POfs.add ofs (POfs.repr delta)) =
+      POfs.unsigned ofs + delta := by
+  exact address_inject (f := f) (m₁ := m₁) (m₂ := m₂)
+    (b₁ := b₁) (b₂ := b₂) (ofs := ofs) (delta := delta)
+    (p := .Nonempty) hinj
+    (ha.1 (POfs.unsigned ofs)
+      (by have := size_chunk_pos chunk; constructor <;> omega)) hf
+
+/-- `Memory.Mem.different_pointers_inject`. -/
+theorem different_pointers_inject {f : Val.Meminj} {m m' : Mem}
+    {b₁ b₂ b₁' b₂' : Block} {ofs₁ ofs₂ : Ptrofs}
+    {delta₁ delta₂ : Int} (hinj : inject f m m') (hne : b₁ ≠ b₂)
+    (hp₁ : valid_pointer m b₁ (POfs.unsigned ofs₁) = true)
+    (hp₂ : valid_pointer m b₂ (POfs.unsigned ofs₂) = true)
+    (hf₁ : f b₁ = some (b₁', delta₁))
+    (hf₂ : f b₂ = some (b₂', delta₂)) :
+    b₁' ≠ b₂' ∨
+      POfs.unsigned (POfs.add ofs₁ (POfs.repr delta₁)) ≠
+        POfs.unsigned (POfs.add ofs₂ (POfs.repr delta₂)) := by
+  rw [valid_pointer_valid_access] at hp₁ hp₂
+  rw [address_inject' hinj hp₁ hf₁, address_inject' hinj hp₂ hf₂]
+  exact inject_no_overlap hinj hne hf₁ hf₂
+    (perm_cur_max m b₁ _ .Nonempty
+      (hp₁.1 _ (by simp only [size_chunk]; omega)))
+    (perm_cur_max m b₂ _ .Nonempty
+      (hp₂.1 _ (by simp only [size_chunk]; omega)))
+
+/-- `Memory.Mem.disjoint_or_equal_inject`. -/
+theorem disjoint_or_equal_inject {f : Val.Meminj} {m m' : Mem}
+    {b₁ b₁' b₂ b₂' : Block} {delta₁ delta₂ ofs₁ ofs₂ sz : Int}
+    (hinj : inject f m m')
+    (hf₁ : f b₁ = some (b₁', delta₁))
+    (hf₂ : f b₂ = some (b₂', delta₂))
+    (hr₁ : range_perm m b₁ ofs₁ (ofs₁ + sz) .Max .Nonempty)
+    (hr₂ : range_perm m b₂ ofs₂ (ofs₂ + sz) .Max .Nonempty)
+    (_hsz : 0 < sz)
+    (hsep : b₁ ≠ b₂ ∨ ofs₁ = ofs₂ ∨ ofs₁ + sz ≤ ofs₂ ∨
+      ofs₂ + sz ≤ ofs₁) :
+    b₁' ≠ b₂' ∨ ofs₁ + delta₁ = ofs₂ + delta₂ ∨
+      ofs₁ + delta₁ + sz ≤ ofs₂ + delta₂ ∨
+      ofs₂ + delta₂ + sz ≤ ofs₁ + delta₁ := by
+  by_cases hb : b₁ = b₂
+  · subst b₂
+    have hpair : (b₁', delta₁) = (b₂', delta₂) :=
+      Option.some.inj (hf₁.symm.trans hf₂)
+    have hb' : b₁' = b₂' := congrArg Prod.fst hpair
+    have hdelta : delta₁ = delta₂ := congrArg Prod.snd hpair
+    subst b₂'
+    subst delta₂
+    right
+    rcases hsep with hne | heq | hleft | hright
+    · exact absurd rfl hne
+    · exact Or.inl (by omega)
+    · exact Or.inr (Or.inl (by omega))
+    · exact Or.inr (Or.inr (by omega))
+  · by_cases hb' : b₁' = b₂'
+    · subst b₂'
+      right
+      by_cases hleft : ofs₁ + delta₁ + sz ≤ ofs₂ + delta₂
+      · exact Or.inr (Or.inl hleft)
+      · by_cases hright : ofs₂ + delta₂ + sz ≤ ofs₁ + delta₁
+        · exact Or.inr (Or.inr hright)
+        · exfalso
+          let x := max (ofs₁ + delta₁) (ofs₂ + delta₂)
+          have hp₁ : perm m b₁ (x - delta₁) .Max .Nonempty :=
+            hr₁ (x - delta₁) (by dsimp [x]; omega)
+          have hp₂ : perm m b₂ (x - delta₂) .Max .Nonempty :=
+            hr₂ (x - delta₂) (by dsimp [x]; omega)
+          rcases inject_no_overlap hinj hb hf₁ hf₂ hp₁ hp₂ with
+            hblocks | hoffsets
+          · exact hblocks rfl
+          · apply hoffsets
+            omega
+    · exact Or.inl hb'
+
+/-- `Memory.Mem.aligned_area_inject`. -/
+theorem aligned_area_inject {f : Val.Meminj} {m m' : Mem}
+    {b b' : Block} {ofs al sz delta : Int} (hinj : inject f m m')
+    (hal : al = 1 ∨ al = 2 ∨ al = 4 ∨ al = 8) (hsz : 0 < sz)
+    (halSz : al ∣ sz)
+    (hr : range_perm m b ofs (ofs + sz) .Cur .Nonempty)
+    (hofs : al ∣ ofs) (hf : f b = some (b', delta)) :
+    al ∣ ofs + delta := by
+  have hale : al ≤ sz := by
+    rcases halSz with ⟨k, hk⟩
+    rcases hal with rfl | rfl | rfl | rfl <;> omega
+  have hmono := min_safe_alignment_mono al sz hale
+  have halMin : min_safe_alignment al = al := by
+    rcases hal with rfl | rfl | rfl | rfl <;> decide
+  have hdelta : min_safe_alignment sz ∣ delta :=
+    hinj.mi_inj.mi_align b b' delta ofs sz .Nonempty hf hsz
+      (range_perm_max m b ofs (ofs + sz) .Cur .Nonempty hr)
+  have halDelta : al ∣ delta := by
+    rw [← halMin]
+    exact Int.dvd_trans hmono hdelta
+  exact Int.dvd_add hofs halDelta
+
+/-- `Memory.Mem.storebytes_empty_inject`: empty byte stores at arbitrary
+    source and target offsets preserve a complete memory injection. -/
+theorem storebytes_empty_inject {f : Val.Meminj}
+    {m₁ m₁' m₂ m₂' : Mem} {b₁ b₂ : Block} {ofs₁ ofs₂ : Int}
+    (hinj : inject f m₁ m₂)
+    (hs₁ : storebytes m₁ b₁ ofs₁ [] = some m₁')
+    (hs₂ : storebytes m₂ b₂ ofs₂ [] = some m₂') :
+    inject f m₁' m₂' := by
+  have hmem : mem_inj f m₁' m₂' := by
+    constructor
+    · intro a₁ a₂ delta ofs k p hf hp
+      apply perm_storebytes_1 m₂ b₂ ofs₂ [] m₂' hs₂
+      apply hinj.mi_inj.mi_perm a₁ a₂ delta ofs k p hf
+      exact perm_storebytes_2 m₁ b₁ ofs₁ [] m₁' hs₁ a₁ ofs k p hp
+    · intro a₁ a₂ delta ofs sz p hf hsz hr
+      apply hinj.mi_inj.mi_align a₁ a₂ delta ofs sz p hf hsz
+      intro i hi
+      exact perm_storebytes_2 m₁ b₁ ofs₁ [] m₁' hs₁
+        a₁ i .Max p (hr i hi)
+    · intro a₁ ofs a₂ delta hf hp
+      have hp' := perm_storebytes_2 m₁ b₁ ofs₁ [] m₁' hs₁
+        a₁ ofs .Cur .Readable hp
+      have hbase := hinj.mi_inj.mi_memval a₁ ofs a₂ delta hf hp'
+      rw [storebytes_mem_contents m₁ b₁ ofs₁ [] m₁' hs₁,
+        storebytes_mem_contents m₂ b₂ ofs₂ [] m₂' hs₂]
+      by_cases h₁ : a₁ = b₁ <;> by_cases h₂ : a₂ = b₂ <;>
+        simpa [setN, PMap.gsspec, h₁, h₂] using hbase
+  refine {
+    mi_inj := hmem
+    mi_freeblocks := ?_
+    mi_mappedblocks := ?_
+    mi_no_overlap := ?_
+    mi_representable := ?_
+    mi_perm_inv := ?_ }
+  · intro b hnv
+    apply hinj.mi_freeblocks b
+    intro hv
+    exact hnv (storebytes_valid_block_1 m₁ b₁ ofs₁ [] m₁' hs₁ b hv)
+  · intro b b' delta hf
+    exact storebytes_valid_block_1 m₂ b₂ ofs₂ [] m₂' hs₂ b'
+      (hinj.mi_mappedblocks b b' delta hf)
+  · intro a₁ a₁' delta₁ a₂ a₂' delta₂ ofs₁' ofs₂' hne hf₁ hf₂ hp₁ hp₂
+    exact hinj.mi_no_overlap a₁ a₁' delta₁ a₂ a₂' delta₂ ofs₁' ofs₂'
+      hne hf₁ hf₂
+      (perm_storebytes_2 m₁ b₁ ofs₁ [] m₁' hs₁ _ _ _ _ hp₁)
+      (perm_storebytes_2 m₁ b₁ ofs₁ [] m₁' hs₁ _ _ _ _ hp₂)
+  · intro b b' delta ofs hf hp
+    apply hinj.mi_representable b b' delta ofs hf
+    rcases hp with hp | hp
+    · exact Or.inl
+        (perm_storebytes_2 m₁ b₁ ofs₁ [] m₁' hs₁ _ _ _ _ hp)
+    · exact Or.inr
+        (perm_storebytes_2 m₁ b₁ ofs₁ [] m₁' hs₁ _ _ _ _ hp)
+  · intro a₁ ofs a₂ delta k p hf hp
+    rcases hinj.mi_perm_inv a₁ ofs a₂ delta k p hf
+        (perm_storebytes_2 m₂ b₂ ofs₂ [] m₂' hs₂ _ _ _ _ hp) with
+      hpold | hn
+    · exact Or.inl
+        (perm_storebytes_1 m₁ b₁ ofs₁ [] m₁' hs₁ _ _ _ _ hpold)
+    · exact Or.inr fun hpnew => hn
+        (perm_storebytes_2 m₁ b₁ ofs₁ [] m₁' hs₁ _ _ _ _ hpnew)
 
 end Mem
 

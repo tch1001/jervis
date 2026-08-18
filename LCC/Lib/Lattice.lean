@@ -12,9 +12,6 @@
     live in namespaces named after the Coq module.
 
   Not ported:
-  - `LFSet` (semi-lattice of finite sets ordered by inclusion): needs a
-    finite-set library (Coq `FSetInterface.WS`).
-    -- TODO: port `LFSet` once an FSets port lands (see `Ordered.lean`).
   - The sharing-based `combine` inside `LPMap1` (`xcombine` with the
     `Same/Same1/Same2/Changed` result type, `Node_combine_l/r/2`): it is a
     performance optimization that reuses subtrees of its arguments; our
@@ -28,6 +25,7 @@
   pair lattices (task requirement).
 -/
 import LCC.Lib.Maps
+import LCC.Lib.FSetAVLplus
 
 namespace LCC
 
@@ -59,6 +57,88 @@ class SemiLattice (α : Type u) where
 class SemiLatticeWithTop (α : Type u) extends SemiLattice α where
   top : α
   ge_top : ∀ x, ge top x
+
+/-! ## Semi-lattice over finite sets (`Lattice.LFSet`) -/
+
+namespace LFSet
+
+variable {A : Type u} [OrderedType A]
+
+/-- Carrier of `Lattice.LFSet`. -/
+abbrev t (A : Type u) [OrderedType A] := FSetAVLplus.t A
+
+/-- `LFSet.eq`: extensional set equality. -/
+def eq (x y : t A) : Prop := FSetAVLplus.Equal x y
+
+/-- `LFSet.eq_refl`. -/
+theorem eq_refl (x : t A) : eq x x := FSetAVLplus.eq_refl x
+
+/-- `LFSet.eq_sym`. -/
+theorem eq_sym (x y : t A) (h : eq x y) : eq y x := FSetAVLplus.eq_sym h
+
+/-- `LFSet.eq_trans`. -/
+theorem eq_trans (x y z : t A) (hxy : eq x y) (hyz : eq y z) : eq x z :=
+  FSetAVLplus.eq_trans hxy hyz
+
+/-- `LFSet.beq`. -/
+def beq (x y : t A) : Bool := FSetAVLplus.equal x y
+
+/-- `LFSet.beq_correct`. -/
+theorem beq_correct (x y : t A) (h : beq x y = true) : eq x y :=
+  FSetAVLplus.equal_2 h
+
+/-- `LFSet.ge`: reverse inclusion. -/
+def ge (x y : t A) : Prop := FSetAVLplus.Subset y x
+
+/-- `LFSet.ge_refl`. -/
+theorem ge_refl (x y : t A) (h : eq x y) : ge x y := by
+  intro a ha
+  exact (h a).mpr ha
+
+/-- `LFSet.ge_trans`. -/
+theorem ge_trans (x y z : t A) (hxy : ge x y) (hyz : ge y z) : ge x z := by
+  intro a ha
+  exact hxy (hyz ha)
+
+/-- `LFSet.bot`. -/
+def bot : t A := FSetAVLplus.empty
+
+/-- `LFSet.ge_bot`. -/
+theorem ge_bot (x : t A) : ge x (bot : t A) := by
+  intro a ha
+  exact (FSetAVLplus.empty_1 ha).elim
+
+/-- `LFSet.lub`: set union. -/
+def lub (x y : t A) : t A := FSetAVLplus.union x y
+
+/-- `LFSet.ge_lub_left`. -/
+theorem ge_lub_left (x y : t A) : ge (lub x y) x := by
+  intro a ha
+  exact FSetAVLplus.union_2 ha
+
+/-- `LFSet.ge_lub_right`. -/
+theorem ge_lub_right (x y : t A) : ge (lub x y) y := by
+  intro a ha
+  exact FSetAVLplus.union_3 ha
+
+/-- `Lattice.LFSet`: finite sets ordered by inclusion, with union as lub. -/
+instance instSemiLattice : SemiLattice (t A) where
+  eq := eq
+  eq_refl := eq_refl
+  eq_sym := eq_sym
+  eq_trans := eq_trans
+  beq := beq
+  beq_correct := beq_correct
+  ge := ge
+  ge_refl := ge_refl
+  ge_trans := ge_trans
+  bot := bot
+  ge_bot := ge_bot
+  lub := lub
+  ge_lub_left := ge_lub_left
+  ge_lub_right := ge_lub_right
+
+end LFSet
 
 /-! ## Boolean semi-lattice (`Lattice.LBoolean`) -/
 

@@ -468,6 +468,30 @@ theorem of_list_norepet {l : List (Pos × A)} {id : Pos} {v : A}
     get id (of_list l) = some v :=
   foldl_set_norepet hnr hin
 
+/-- `PTree_Properties.of_list_elements`: rebuilding a tree from its canonical
+    element list preserves every lookup. -/
+theorem of_list_elements (m : t A) (id : Pos) :
+    get id (of_list (elements m)) = get id m := by
+  cases hm : get id m with
+  | none =>
+      cases hl : get id (of_list (elements m)) with
+      | none => rfl
+      | some v =>
+          have hin : (id, v) ∈ elements m := in_of_list hl
+          have horig := elements_complete m id v hin
+          rw [hm] at horig
+          contradiction
+  | some v =>
+      have toNodup : ∀ {l : List Pos}, ListNorepet l → l.Nodup := by
+        intro l hnr'
+        induction hnr' with
+        | nil => exact .nil
+        | cons hnot _ ih =>
+            exact .cons (fun a ha he => by subst a; exact hnot ha) ih
+      have hnr : ((elements m).map Prod.fst).Nodup :=
+        toNodup (elements_keys_norepet m)
+      exact of_list_norepet hnr (elements_correct m id v hm)
+
 end PTree
 
 /-- `AST.prog_defmap`: the definition map of a program, mapping names of

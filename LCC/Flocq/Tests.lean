@@ -152,6 +152,17 @@ private def s (b : BitVec 32) : Float32' := Float32'.of_bits b
 #guard Float.to_long (Float.of_long (I64.repr (-1234567890123))) =
   some (I64.repr (-1234567890123))
 
+/-! ## Construction from 32-bit words -/
+
+-- High word carries sign/exponent/top fraction; low word carries low fraction.
+#guard Float.to_bits (Float.from_words 0x3FF80000#32 0x00000000#32) =
+  0x3FF8000000000000#64 -- 1.5
+#guard Float.to_bits (Float.from_words 0xBFE80000#32 0x00000000#32) =
+  0xBFE8000000000000#64 -- -0.75
+-- All bit patterns, including NaNs, are preserved exactly.
+#guard Float.to_bits (Float.from_words 0x7FF80000#32 0x00000123#32) =
+  0x7FF8000000000123#64
+
 /-! ## Single ↔ double conversion (Bconv + x86 NaN policy) -/
 
 -- to_single 0.1 (narrowing rounds)

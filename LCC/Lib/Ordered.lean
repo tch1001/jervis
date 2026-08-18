@@ -16,10 +16,9 @@
   `I32.unsigned`), `OrderedIndexed` (via an injection into `Pos`), and
   `OrderedPair`. Ordered.v has no sum construction.
 
-  The `IndexedType` class mirrors `Maps.INDEXED_TYPE`; it lives here until
-  the `IMap`/`ITree` functors are ported to `Maps.lean`.
-  -- TODO: move `IndexedType` to `Maps.lean` alongside the `IMap` port,
-  --       and revisit this interface when FSets/FMaps are ported.
+  `OrderedIndexedType` is the typeclass-shaped adapter used by the ordered
+  construction.  The data-shaped `IndexedType` used by `IMap` lives in
+  `Maps.lean`.
 -/
 import LCC.Lib.Coqlib
 import LCC.Lib.Integers
@@ -167,22 +166,22 @@ instance OrderedInt : OrderedType Int32 where
 /-- Mirror of `Maps.INDEXED_TYPE`: a type with an injection into `Pos`
     (Coq's `index`/`index_inj`; the `eq` sumbool is subsumed by
     `DecidableEq`). See the header TODO about its eventual home. -/
-class IndexedType (α : Type u) where
+class OrderedIndexedType (α : Type u) where
   index : α → Pos
   index_inj : ∀ x y, index x = index y → x = y
 
 /-- `Ordered.OrderedIndexed`: order an indexed type through its injection
     into `Pos`. A `def`, not an `instance`, mirroring Coq's explicit
     functor application (and avoiding blanket-instance overlap). -/
-@[reducible] def OrderedIndexed (α : Type u) [IndexedType α] :
+@[reducible] def OrderedIndexed (α : Type u) [OrderedIndexedType α] :
     OrderedType α where
-  lt x y := Pos.lt (IndexedType.index x) (IndexedType.index y)
+  lt x y := Pos.lt (OrderedIndexedType.index x) (OrderedIndexedType.index y)
   lt_trans := Pos.lt_trans
   lt_not_eq {x y} h e := by subst e; exact Pos.lt_irrefl _ h
   compare x y :=
-    OrderedType.compare (IndexedType.index x) (IndexedType.index y)
+    OrderedType.compare (OrderedIndexedType.index x) (OrderedIndexedType.index y)
   compare_lt h := OrderedType.compare_lt (α := Pos) h
-  compare_eq h := IndexedType.index_inj _ _ (OrderedType.compare_eq h)
+  compare_eq h := OrderedIndexedType.index_inj _ _ (OrderedType.compare_eq h)
   compare_gt h := OrderedType.compare_gt (α := Pos) h
 
 /-! ## The product of two ordered types is ordered
